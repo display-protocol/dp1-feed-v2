@@ -194,6 +194,26 @@ func TestSameDocumentIdentity(t *testing.T) {
 		})
 	}
 
+	// Each of these is a document the comparison cannot read. None may answer "the same": the caller
+	// then performs the ordinary write, which is the safe direction.
+	unreadable := []struct {
+		name             string
+		stored, incoming []byte
+	}{
+		{"the stored document is not JSON", []byte(`{"title":`), stored},
+		{"the stored signatures are not an array", []byte(strings.Replace(doc, `{"dpVersion"`, `{"signatures":"x","dpVersion"`, 1)), stored},
+		{"the incoming signatures are not an array", stored, []byte(strings.Replace(doc, `{"dpVersion"`, `{"signatures":"x","dpVersion"`, 1))},
+	}
+	for _, tt := range unreadable {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := &impl{dp1: feed}
+			if e.sameDocumentIdentity(tt.stored, tt.incoming) {
+				t.Fatal("an unreadable document compared as the same document")
+			}
+		})
+	}
+
 	t.Run("a missing stored document is never the same", func(t *testing.T) {
 		t.Parallel()
 		e := &impl{dp1: feed}

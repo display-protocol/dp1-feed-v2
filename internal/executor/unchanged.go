@@ -71,54 +71,44 @@ func (e *impl) sameDocumentIdentity(stored, cosigned []byte) bool {
 // digest excludes it, so nothing else would notice it being added, dropped or changed.
 //
 // Entries are decoded generically rather than into playlist.Signature so a member that type does not
-// model still counts as a difference instead of being silently dropped from the comparison.
+// model still counts as a difference instead of being silently dropped from the comparison. Numbers are
+// kept as their literal text (UseNumber) rather than re-typed through float64.
+//
+// The only failure is a document whose `signatures` is not an array (or that is not a JSON object at
+// all); the caller treats it as "not the same".
 func signatureIdentity(raw []byte) ([]string, error) {
 	var doc struct {
-		Signature  json.RawMessage   `json:"signature"`
-		Signatures []json.RawMessage `json:"signatures"`
+		Signature  any   `json:"signature"`
+		Signatures []any `json:"signatures"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("decode signature carriers: %w", err)
-	}
-	out := make([]string, 0, len(doc.Signatures))
-	for i, entry := range doc.Signatures {
-		id, err := canonicalWithoutTS(entry)
-		if err != nil {
-			return nil, fmt.Errorf("signatures[%d]: %w", i, err)
-		}
-		out = append(out, id)
-	}
-	slices.Sort(out)
-
-	legacy := "null"
-	if len(doc.Signature) > 0 {
-		var err error
-		if legacy, err = canonicalWithoutTS(doc.Signature); err != nil {
-			return nil, fmt.Errorf("signature: %w", err)
-		}
-	}
-	// The legacy carrier leads, outside the sorted run, so it can never be mistaken for an entry.
-	return append([]string{legacy}, out...), nil
-}
-
-// canonicalWithoutTS re-encodes one signature carrier with object keys sorted (encoding/json sorts map
-// keys) and, when it is an object, without its `ts`. Numbers are kept as their literal text so two
-// spellings the stored jsonb would normalize identically are the only ones treated as equal.
-func canonicalWithoutTS(raw json.RawMessage) (string, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return "", fmt.Errorf("decode: %w", err)
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("decode signature carriers: %w", err)
 	}
+	entries := make([]string, 0, len(doc.Signatures))
+	for _, entry := range doc.Signatures {
+		entries = append(entries, canonicalWithoutTS(entry))
+	}
+	slices.Sort(entries)
+	// The legacy carrier leads, outside the sorted run, so it can never be mistaken for an entry. An
+	// absent carrier and an explicit null both encode as "null", which is the distinction-free reading
+	// the signing digest already takes of them.
+	return append([]string{canonicalWithoutTS(doc.Signature)}, entries...), nil
+}
+
+// canonicalWithoutTS encodes one decoded signature carrier with object keys sorted (encoding/json sorts
+// map keys) and, when it is an object, without its `ts`.
+//
+// The encoding error is discarded on purpose: v came out of encoding/json's own decoder, so it holds
+// only maps, slices, strings, json.Number, bools and nil, none of which Marshal can refuse. Returning an
+// error here would add a branch no input can reach.
+func canonicalWithoutTS(v any) string {
 	if obj, ok := v.(map[string]any); ok {
 		delete(obj, "ts")
 	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", fmt.Errorf("encode: %w", err)
-	}
-	return string(b), nil
+	b, _ := json.Marshal(v)
+	return string(b)
 }
 
 // channelUnchanged reports whether replacing rec with cosigned and the freshly resolved members would
