@@ -291,6 +291,14 @@ paths:
 
         Every channel that lists this playlist changes its `ETag` and, when webhooks are configured,
         receives `channel.updated`.
+
+        A request whose document is the one already stored is not a write: it answers 200 with the stored
+        document, and the stored bytes, the generation, this playlist's `ETag`, the `ETag` of every
+        channel listing it and the feed's signature are left as they are, with no `channel.updated`. "The
+        same document" means an equal signing digest and equal `signatures` entries once each entry's
+        `ts` is ignored (order does not matter); a signer added or removed, or a changed `kid`, `alg`,
+        `role` or `sig`, is a real write. Every check above still runs first, so such a request fails
+        exactly as a changed one would.
       parameters:
         - $ref: '#/components/parameters/IdOrSlug'
       requestBody:
@@ -301,7 +309,7 @@ paths:
               $ref: '#/components/schemas/PlaylistReplaceRequest'
       responses:
         '200':
-          description: Playlist replaced
+          description: Playlist replaced, or already stored as submitted (the stored document is returned either way)
           content:
             application/json:
               schema:
@@ -482,6 +490,15 @@ paths:
         joined (a second `publisher`-role signature on an undeclared channel is 400), and a declared
         `publisher` may not be omitted. `curators` may change freely. 403 if the signer is not the
         publisher or the owner would be removed; 409 if the resource changed since it was authorized.
+
+        A request that would store what is already stored is not a write: it answers 200 with the stored
+        document, and the stored bytes, the generation and the `ETag` are left as they are, with no
+        `channel.updated`. That requires both the same document — an equal signing digest and equal
+        `signatures` entries once each entry's `ts` is ignored (order does not matter) — and the same
+        membership: every reference is still resolved, and the resolved playlists, in order, must be the
+        stored ones. A signer added or removed, a changed `kid`, `alg`, `role` or `sig`, or a reference
+        that now resolves to a different playlist is a real write. Every check above still runs first, so
+        such a request fails exactly as a changed one would.
       parameters:
         - $ref: '#/components/parameters/IdOrSlug'
       requestBody:
@@ -492,7 +509,7 @@ paths:
               $ref: '#/components/schemas/ChannelReplaceRequest'
       responses:
         '200':
-          description: Channel replaced
+          description: Channel replaced, or already stored as submitted (the stored document is returned either way)
           content:
             application/json:
               schema:

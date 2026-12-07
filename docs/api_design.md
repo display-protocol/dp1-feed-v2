@@ -77,6 +77,13 @@ When notification clients are configured (see `DEVELOPMENT.md`), the feed delive
 
 **A member playlist write is a channel change.** `PUT` or `DELETE` of a playlist emits **`channel.updated` once for every channel that lists it**, in addition to changing each such channel's `ETag` (above). The event does not say which member changed or whether the channel document itself changed — the document bytes may be identical — so a consumer should re-fetch the channel and its members rather than short-circuit on a document hash. After a member `DELETE` the channel keeps listing the deleted URI, which now resolves to `404` (see "Reference-only ingest"). Fan-out is paced, not capped: with many listing channels, delivery proceeds a few at a time within the request's remaining deadline, and channels not reached in time are not notified — the same best-effort posture every channel event has.
 
+**A `PUT` that changes nothing is not a write.** When the submitted document is the one already stored, the feed answers **`200`** with the stored document and does nothing else: the stored bytes, the generation behind the `409` check, the `ETag` (the playlist's, and that of every channel listing it) and the feed's own signature all stand, and **no `channel.updated` is emitted**. A publisher may therefore re-submit its whole catalog on a schedule without making consumers re-fetch it.
+
+- **What "the same document" means.** The DP-1 §7.1 signing digest is equal — so every signed member is equal — and the `signatures` entries are equal as a multiset once each entry's **`ts`** is ignored (a legacy top-level `signature` is compared the same way). `ts` is the one field ignored because §7.1 leaves it outside the cryptography: re-signing unchanged content moves `ts` and nothing a reader may act on. Anything else is a real write that reaches consumers: a signer added or removed, a different key, or a changed `alg`, `role` or `sig`. Entry order is not a difference. The feed's own signature does not make a submission "changed": submitting a document back exactly as a `GET` served it is a no-op too. The one exception is deliberate — after the operator **rotates the feed's signing key**, the first `PUT` of each document is a real write, so stored documents pick up the new key's signature; consumers see one `channel.updated` per document as publishers next re-submit, then quiet again.
+- **Channels also compare membership.** A channel document names its members by URL, and a URL can come to resolve to a different playlist while the document stays identical. A channel `PUT` therefore still resolves every reference, exactly as before, and is a no-op only when the document **and** the resolved playlists, in order, are what is stored. Re-submitting an unchanged channel remains the way to pick up a reference that now resolves elsewhere.
+- **Every check still runs first.** Ownership, signatures, the `authorization` intent (freshness and `payloadHash` included), validation and reference resolution are all applied before the comparison, so an unchanged `PUT` answers exactly the errors a changed one would. It is not a way to probe a resource without authority over it.
+- **The response is the stored document**, which carries the signature `ts` values from the write that stored it, not the ones just submitted. The response does not say whether a write happened; compare `ETag`s across a `GET` if you need to know.
+
 ---
 
 **Playlists extension fields:**
@@ -533,7 +540,7 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 - The API does **not** define **`Idempotency-Key`** or similar headers.
 - **GET** and **DELETE** are safe to retry with usual caveats (delete twice may 404; a retried delete-intent must still fall within the freshness window).
 - **POST** creates a new resource; retries may create duplicates unless the client deduplicates.
-- **PUT** is last-write-wins; retries should send the same body if the intent is to repeat the same mutation.
+- **PUT** is last-write-wins; retries should send the same body if the intent is to repeat the same mutation. Repeating a `PUT` whose document is already stored changes nothing and emits nothing (see "Channel notifications" → *A `PUT` that changes nothing is not a write*), so a retried or scheduled re-submission is safe.
 
 Document any future idempotency strategy in OpenAPI and here before implementing.
 

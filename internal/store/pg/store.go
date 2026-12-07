@@ -1647,6 +1647,33 @@ func (s *Store) UpdateChannel(ctx context.Context, idOrSlug string, in *store.Ch
 	return nil
 }
 
+// ChannelMemberIDs implements store.Store.
+//
+// One statement, so the ids and the generation check share a snapshot. The generation predicate is on
+// the channel row rather than on the membership rows because a channel's updated_at moves on every
+// replace of that channel, which is the only operation that rewrites its membership wholesale. A member
+// playlist's delete removes rows without moving it; that is harmless here, since the caller compares the
+// result with a fresh resolution in which the deleted playlist cannot appear.
+func (s *Store) ChannelMemberIDs(ctx context.Context, channelID uuid.UUID, expectedUpdatedAt time.Time) ([]uuid.UUID, error) {
+	const q = `
+SELECT COALESCE((
+	SELECT array_agg(m.playlist_id ORDER BY m.position)
+	FROM channel_members m
+	WHERE m.channel_id = c.id
+), '{}'::uuid[])
+FROM channels c
+WHERE c.id = $1 AND c.updated_at = $2`
+
+	var ids []uuid.UUID
+	if err := s.pool.QueryRow(ctx, q, channelID, expectedUpdatedAt).Scan(&ids); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("%w", store.ErrConcurrentModification)
+		}
+		return nil, fmt.Errorf("select channel members: %w", err)
+	}
+	return ids, nil
+}
+
 // ListPlaylistsInChannel implements store.Store.
 func (s *Store) ListPlaylistsInChannel(ctx context.Context, idOrSlug string) ([]store.PlaylistRecord, error) {
 	// First verify the channel exists

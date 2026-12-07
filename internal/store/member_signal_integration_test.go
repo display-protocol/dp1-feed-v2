@@ -299,3 +299,48 @@ func TestIntegration_ListPlaylists_membershipCursorSurvivesMemberEdit(t *testing
 		t.Fatalf("page 2 after a member delete: %d rows, err %v", len(page2b), err)
 	}
 }
+
+// ChannelMemberIDs is what lets a channel replace recognize it would store the membership already held
+// (issue #44). It must report positions in order, repeats included, and only for the generation the
+// caller read: a channel replaced or deleted since then answers ErrConcurrentModification so the caller
+// falls through to the conditional write instead of comparing against someone else's membership.
+func TestIntegration_ChannelMemberIDs(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+
+	ids, members := memberFixture(t, ctx, st, "memberids", 2)
+	chID := uuid.New()
+	memberChannel(t, ctx, st, chID, "memberids-channel", []store.IngestedPlaylist{members[1], members[0], members[1]})
+	generation := chUpdatedAt(t, ctx, st, chID.String())
+
+	got, err := st.ChannelMemberIDs(ctx, chID, generation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []uuid.UUID{ids[1], ids[0], ids[1]}; !slices.Equal(got, want) {
+		t.Fatalf("member ids = %v, want %v (membership order, repeats kept)", got, want)
+	}
+
+	// A member's own replace leaves the channel generation, and so this answer, alone.
+	replacePlaylist(t, ctx, st, ids[0], "memberids-pl-1-v2")
+	if again, err := st.ChannelMemberIDs(ctx, chID, generation); err != nil || !slices.Equal(again, got) {
+		t.Fatalf("after a member replace: ids=%v err=%v, want %v", again, err, got)
+	}
+
+	// The channel is replaced: the generation the caller holds no longer names a row.
+	doc := channels.Channel{ID: chID.String(), Slug: "memberids-channel", Title: "v2", Version: "1.0.0", Playlists: []string{members[0].Slug}}
+	if err := st.UpdateChannel(ctx, chID.String(), &store.ChannelInput{Raw: rawDoc(t, doc), Playlists: members[:1]}, generation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ChannelMemberIDs(ctx, chID, generation); !errors.Is(err, store.ErrConcurrentModification) {
+		t.Fatalf("stale generation: err = %v, want ErrConcurrentModification", err)
+	}
+	current, err := st.ChannelMemberIDs(ctx, chID, chUpdatedAt(t, ctx, st, chID.String()))
+	if err != nil || !slices.Equal(current, []uuid.UUID{ids[0]}) {
+		t.Fatalf("current generation: ids=%v err=%v, want [%v]", current, err, ids[0])
+	}
+
+	if _, err := st.ChannelMemberIDs(ctx, uuid.New(), generation); !errors.Is(err, store.ErrConcurrentModification) {
+		t.Fatalf("unknown channel: err = %v, want ErrConcurrentModification", err)
+	}
+}
