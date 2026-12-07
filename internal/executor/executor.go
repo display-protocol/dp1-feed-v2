@@ -439,6 +439,12 @@ func (e *impl) ReplacePlaylist(ctx context.Context, idOrSlug string, req *models
 	if err != nil {
 		return nil, err
 	}
+	// Nothing to do when this is the document already stored (see unchanged.go): no write, no generation
+	// or ETag movement, and no channel.updated for the channels listing it. The stored record is returned
+	// so the response is the document a GET serves.
+	if e.sameDocumentIdentity(rec.Raw, signed) {
+		return &store.PlaylistRecord{ID: rec.ID, Slug: rec.Slug, Raw: rec.Raw, Body: rec.Body}, nil
+	}
 	// Write by stable UUID and conditional on the updated_at observed when this request was authorized:
 	// the ownership decision above was made about that exact row generation, so if anything committed in
 	// between (including a delete and re-create under the same client-chosen id) the write must fail
@@ -718,6 +724,11 @@ func (e *impl) ReplaceChannel(ctx context.Context, idOrSlug string, req *models.
 	ingested, err := e.resolvePlaylistURIs(ctx, uris)
 	if err != nil {
 		return nil, err
+	}
+	// Nothing to do when the document and its resolved membership are what is already stored (see
+	// unchanged.go): no write, no generation or ETag movement, no channel.updated.
+	if e.channelUnchanged(ctx, rec, signed, ingested) {
+		return &store.ChannelRecord{ID: rec.ID, Slug: rec.Slug, Raw: rec.Raw, Body: rec.Body}, nil
 	}
 	// Conditional on the updated_at read at authorization. This matters most here: remote playlist-URI
 	// resolution ran between that read and this write, so the window is widest for channels.

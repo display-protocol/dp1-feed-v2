@@ -258,6 +258,11 @@ type Store interface {
 	// UpdateChannel upserts playlists and item indexes, updates the channel row body (and slug, as UpdatePlaylist), and replaces ordered membership (single transaction).
 	// Conditional on expectedUpdatedAt (see UpdatePlaylist); ErrConcurrentModification on mismatch.
 	UpdateChannel(ctx context.Context, idOrSlug string, in *ChannelInput, expectedUpdatedAt time.Time) error
+	// ChannelMemberIDs returns the channel's member playlist ids in membership order (position 0 first),
+	// conditional on expectedUpdatedAt: ErrConcurrentModification when no channel row exists at that
+	// generation (replaced or deleted since it was read). It lets a replace recognize that it would store
+	// the membership already held, against the same generation its authorization was decided on.
+	ChannelMemberIDs(ctx context.Context, channelID uuid.UUID, expectedUpdatedAt time.Time) ([]uuid.UUID, error)
 	// ListPlaylistsInChannel returns full playlist rows in membership order (position 0 first). ErrNotFound if the channel does not exist.
 	ListPlaylistsInChannel(ctx context.Context, idOrSlug string) ([]PlaylistRecord, error)
 	// DeleteChannel removes a channel row, conditional on expectedUpdatedAt (see UpdatePlaylist).

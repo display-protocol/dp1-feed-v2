@@ -45,6 +45,21 @@ func (m *MockStore) EXPECT() *MockStoreMockRecorder {
 	return m.recorder
 }
 
+// ChannelMemberIDs mocks base method.
+func (m *MockStore) ChannelMemberIDs(ctx context.Context, channelID uuid.UUID, expectedUpdatedAt time.Time) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ChannelMemberIDs", ctx, channelID, expectedUpdatedAt)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ChannelMemberIDs indicates an expected call of ChannelMemberIDs.
+func (mr *MockStoreMockRecorder) ChannelMemberIDs(ctx, channelID, expectedUpdatedAt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ChannelMemberIDs", reflect.TypeOf((*MockStore)(nil).ChannelMemberIDs), ctx, channelID, expectedUpdatedAt)
+}
+
 // CreateChannel mocks base method.
 func (m *MockStore) CreateChannel(ctx context.Context, in *store.ChannelInput) error {
 	m.ctrl.T.Helper()

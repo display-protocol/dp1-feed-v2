@@ -33,6 +33,7 @@ alwaysApply: true
 
 - **Single-resource GETs** (`GET` one playlist, channel, or playlist-item by id) return a strong **`ETag`** (SHA-256 of the UTF-8 JSON body — for **channels**, of the body plus the channel's current member state, so a member playlist's replace/delete changes the channel tag while its bytes stay identical) and honor **`If-None-Match`** with **`304`** when unchanged. Tags are opaque; never recompute them from the body. See `docs/api_design.md` and OpenAPI.
 - **Channel webhooks:** `channel.added` / `channel.updated` / `channel.deleted` after channel commits, and **`channel.updated` for every channel listing a playlist that is replaced or deleted** (fan-out paced within the route deadline, best-effort).
+- **An unchanged `PUT` is not a write:** same signing digest and same `signatures` entries ignoring `ts` (order-insensitive) — and, for a channel, the same resolved membership in order — answers `200` with the stored document and moves nothing: no store write, no generation or `ETag` change, no event. Every authorization and validation check still runs first. Code: `internal/executor/unchanged.go`; canonical text: `docs/api_design.md` → "Channel notifications".
 - **List GETs, health/metadata:** no **`ETag`** in API v1 unless a future spec revision adds it.
 
 ## Authentication
@@ -78,7 +79,7 @@ alwaysApply: true
 
 ## Idempotency
 
-- No idempotency-key header; POST may duplicate on retry; GET/DELETE retries are usual (a retried delete-intent must stay within the freshness window); PUT is last-write-wins.
+- No idempotency-key header; POST may duplicate on retry; GET/DELETE retries are usual (a retried delete-intent must stay within the freshness window); PUT is last-write-wins, and a PUT of the document already stored changes and emits nothing.
 
 ## Compatibility
 
