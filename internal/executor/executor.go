@@ -774,7 +774,7 @@ func (e *impl) APIInfo(version string) map[string]any {
 		"name":              "DP-1 Feed Operator API",
 		"version":           version,
 		"description":       "REST API for DP-1 playlists and channels",
-		"specification":     "DP-1 v1.1.0+",
+		"specification":     "DP-1 v1.2.0",
 		"openapi":           "3.1.0",
 		"deployment":        "self-hosted",
 		"runtime":           "go",

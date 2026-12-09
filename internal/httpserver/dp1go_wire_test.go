@@ -55,6 +55,33 @@ func TestGetPlaylistItem_seriesIDWireForm(t *testing.T) {
 	}
 }
 
+// The item endpoints re-encode provenance through dp1-go, so chainId (DP-1 v1.2.0 §6) reaches
+// them only if the pinned dp1-go has a field for it. Before v0.10.0 it was dropped here even when
+// the stored document carried it.
+func TestGetPlaylistItem_chainIDWireForm(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	itemID := uuid.New()
+	exec := mocks.NewMockExecutor(ctrl)
+	exec.EXPECT().GetPlaylistItem(gomock.Any(), itemID).Return(&playlist.PlaylistItem{
+		ID: itemID.String(),
+		Provenance: &playlist.ProvenanceBlock{
+			Type:         playlist.ProvenanceOnChain,
+			Contract:     &playlist.ProvenanceContract{Chain: playlist.ChainEVM, ChainID: "eip155:42161", Address: "0xabc", TokenID: "0"},
+			Dependencies: []playlist.ProvenanceDep{{Chain: playlist.ChainEVM, ChainID: "eip155:8453", URI: "https://a.test/p5.js"}},
+		},
+	}, nil)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/playlist-items/"+itemID.String(), nil)
+	c.Params = gin.Params{{Key: "id", Value: itemID.String()}}
+	(&Handler{Exec: exec, Log: zaptest.NewLogger(t)}).GetPlaylistItem(c)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"chainId":"eip155:42161"`)
+	assert.Contains(t, w.Body.String(), `"chainId":"eip155:8453"`)
+}
+
 // identity.Thumbnail has its own UnmarshalJSON (it accepts every spelling of an integer), and a custom
 // unmarshaler escapes the decoder's DisallowUnknownFields. The strict-member guarantee inside a
 // thumbnail therefore rests on checkExactMembers alone; this pins both halves.

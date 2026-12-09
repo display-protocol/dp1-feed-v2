@@ -311,6 +311,20 @@ integer when it is at most 2^53−1, and as a decimal string only above that or 
 leading zero, whichever form the document used (core §6). Do not verify a signature against an item
 taken from these two endpoints; read the playlist document.
 
+**`chainId` (dp1-go v0.10.0, DP-1 v1.2.0).** `provenance.contract.chainId` and
+`provenance.dependencies[].chainId` name the network a contract is on, as a CAIP-2 chain id
+(`eip155:42161`, `tezos:NetXdQprcVkpaWU`). Before dp1-go v0.10.0 neither struct had the member, so a
+signed document carrying it was a **`400`** `json: unknown field "chainId"` and the item endpoints
+dropped it; both now accept and serve it. The DP-1 schema refuses a `chainId` that is not CAIP-2, one with
+no `chain` beside it, one whose namespace disagrees with `chain` (`eip155` with `evm`, `tezos` with
+`tezos`), and any `chainId` under `bitmark`; those are a **`400`**. Case variants (`ChainID`) stay
+unknown members and a **`400`**: dp1-go v0.10.0 gives the provenance structs their own `UnmarshalJSON`,
+which escapes the decoder's `DisallowUnknownFields`, so inside provenance the guarantee rests on
+`checkExactMembers` (pinned by `TestDecodeDocument_chainID`). The feed does not enforce the v1.2.0
+producer rule (a `dpVersion` ≥ 1.2.0 document must give every `evm` contract a `chainId`): it never
+edits a signed document, the schema does not check the rule, and a legacy-style 1.2.0 document still
+plays. It adds no network to a document that omits one.
+
 Values carried as raw JSON — `inlineManifest`, and `display.margin` — are the one exception: nothing
 inspects them here at all. With extensions **enabled**, dp1-go validates `inlineManifest` against the
 ref-manifest schema, so a malformed manifest still fails the write; with extensions **disabled**, the core

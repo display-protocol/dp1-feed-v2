@@ -750,7 +750,7 @@ components:
       properties:
         dpVersion:
           type: string
-          example: "1.1.0"
+          example: "1.2.0"
         id:
           type: string
           format: uuid
@@ -1020,6 +1020,9 @@ components:
             `/api/v1/playlist-items` routes (list and by id) re-encode it: there `contract.seriesId` is
             a JSON integer when it is at most 2^53-1, and a decimal string only above that or when the
             digits have a leading zero, whichever form the document used (DP-1 core §6).
+            `contract.chainId` and `dependencies[].chainId` (DP-1 core v1.2.0 §6, a CAIP-2 chain id
+            such as `eip155:8453`) are served wherever the document carries them; an `evm` contract
+            without one has an unspecified network, never Ethereum mainnet.
         # Additional fields...
 
     ChannelInput:
