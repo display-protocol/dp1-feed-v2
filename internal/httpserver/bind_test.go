@@ -254,3 +254,42 @@ func TestDecodeDocument_acceptsLegitimateSeriesIDSpellings(t *testing.T) {
 		})
 	}
 }
+
+// DP-1 v1.2.0 §6 adds provenance.contract.chainId and dependencies[].chainId. The request model
+// is dp1-go's, so the member set is dp1-go's: before v0.10.0 neither struct had the field and a
+// signed document carrying it was refused with `json: unknown field "chainId"`. Pin both halves:
+// the exact key is accepted at both positions, and a case variant is still an unknown field.
+//
+// The second half matters more since v0.10.0, because ProvenanceBlock, ProvenanceContract and
+// ProvenanceDep now have their own UnmarshalJSON, and a custom unmarshaler escapes the decoder's
+// DisallowUnknownFields. Inside provenance, the strict-member guarantee rests on checkExactMembers.
+func TestDecodeDocument_chainID(t *testing.T) {
+	t.Parallel()
+	doc := func(provenance string) []byte {
+		return []byte(`{"dpVersion":"1.2.0","title":"t","items":[{"source":"https://a.test/x","provenance":` + provenance + `}]}`)
+	}
+
+	var req models.PlaylistCreateRequest
+	if err := decodeDocument(doc(`{"type":"onChain",`+
+		`"contract":{"chain":"evm","chainId":"eip155:42161","standard":"erc721","address":"0xabc","tokenId":"0"},`+
+		`"dependencies":[{"chain":"evm","chainId":"eip155:8453","uri":"https://a.test/p5.js"}]}`), &req); err != nil {
+		t.Fatalf("chainId must decode in contract and dependencies, got %v", err)
+	}
+	p := req.Items[0].Provenance
+	if id, ok := p.Contract.Network(); !ok || id != "eip155:42161" || p.Dependencies[0].ChainID != "eip155:8453" {
+		t.Fatalf("decoded %+v %+v", p.Contract, p.Dependencies)
+	}
+
+	for name, provenance := range map[string]string{
+		"contract ChainID":    `{"type":"onChain","contract":{"chain":"evm","chainId":"eip155:1","ChainID":"eip155:1"}}`,
+		"dependency ChainID":  `{"type":"onChain","dependencies":[{"chain":"evm","ChainID":"eip155:1"}]}`,
+		"contract unknown":    `{"type":"onChain","contract":{"chain":"evm","network":"base"}}`,
+		"provenance Contract": `{"type":"onChain","Contract":{"chain":"evm"}}`,
+	} {
+		var req models.PlaylistCreateRequest
+		err := decodeDocument(doc(provenance), &req)
+		if err == nil || !strings.Contains(err.Error(), "unknown field") {
+			t.Errorf("%s: want an unknown-field error, got %v", name, err)
+		}
+	}
+}
