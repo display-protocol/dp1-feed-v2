@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	dp1 "github.com/display-protocol/dp1-go"
 	"github.com/display-protocol/dp1-go/extension/identity"
 	"github.com/display-protocol/dp1-go/profile"
 
@@ -46,6 +47,10 @@ var (
 	ErrProfileStale = errors.New(`profile "updated" must be newer than the stored profile's`)
 	// ErrProfileSubjectSigned: a publisher-signed profile cannot replace one the subject signed (409).
 	ErrProfileSubjectSigned = errors.New("the stored profile is signed by its subject; a publisher-signed profile cannot replace it")
+	// ErrProfileNotAccepted: profile.Accept refused the body for a reason this package does not name
+	// (400). It is the catch-all of mapProfileAcceptError, so a refusal the SDK adds later reaches the
+	// client as a 400 rather than an internal error.
+	ErrProfileNotAccepted = errors.New("profile not accepted")
 )
 
 // IsProfileForbiddenError reports whether err refuses a profile because of who signed it.
@@ -60,7 +65,8 @@ func IsProfileConflictError(err error) bool {
 
 // IsProfileBadRequestError reports whether err refuses a profile request as malformed.
 func IsProfileBadRequestError(err error) bool {
-	return errors.Is(err, ErrInvalidProfileKey) || errors.Is(err, ErrProfileSubjectMismatch)
+	return errors.Is(err, ErrInvalidProfileKey) || errors.Is(err, ErrProfileSubjectMismatch) ||
+		errors.Is(err, ErrProfileNotAccepted)
 }
 
 // WithProfileTrustedPublishers sets the publisher kids whose signature lets a profile be stored on a
@@ -172,13 +178,12 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 	if stored.Trust == store.ProfileTrustSubject && next.Trust != store.ProfileTrustSubject {
 		return nil, false, ErrProfileSubjectSigned
 	}
-	storedUpdated, err := storedProfileUpdated(stored.Raw)
+	storedUpdatedRaw, storedUpdated, err := storedProfileUpdated(stored.Raw)
 	if err != nil {
 		return nil, false, err
 	}
-	if !updated.After(storedUpdated) {
-		return nil, false, fmt.Errorf("%w (stored %s, submitted %s)", ErrProfileStale,
-			storedUpdated.UTC().Format(time.RFC3339Nano), updated.UTC().Format(time.RFC3339Nano))
+	if compareProfileUpdated(updated, acc.Profile.Updated, storedUpdated, storedUpdatedRaw) <= 0 {
+		return nil, false, fmt.Errorf("%w (stored %s, submitted %s)", ErrProfileStale, storedUpdatedRaw, acc.Profile.Updated)
 	}
 	expected := stored.UpdatedAt
 	out, err := e.store.PutProfile(ctx, next, &expected)
@@ -191,22 +196,77 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 // storedProfileUpdated reads "updated" from the stored bytes rather than from a timestamptz column: the
 // column would truncate to microseconds and could order two versions written within one microsecond
 // wrongly, while the bytes carry the exact value the signer wrote.
-func storedProfileUpdated(raw []byte) (time.Time, error) {
+// It returns the value as written and as parsed; compareProfileUpdated needs both.
+func storedProfileUpdated(raw []byte) (string, time.Time, error) {
 	var p profile.Profile
 	if err := p.UnmarshalJSON(raw); err != nil {
-		return time.Time{}, fmt.Errorf("decode stored profile: %w", err)
+		return "", time.Time{}, fmt.Errorf("decode stored profile: %w", err)
 	}
 	t, err := p.UpdatedTime()
 	if err != nil {
-		return time.Time{}, fmt.Errorf("stored profile updated: %w", err)
+		return "", time.Time{}, fmt.Errorf("stored profile updated: %w", err)
 	}
-	return t, nil
+	return p.Updated, t, nil
+}
+
+// compareProfileUpdated orders two profile "updated" values (-1, 0, +1 for a before, equal to, after b),
+// given each as parsed and as written. time.Time stops at nanoseconds and time.Parse drops any further
+// fractional digits, while the schema's date-time admits any number of them: two versions differing only
+// past the ninth digit would otherwise compare equal and the newer one would be refused as stale. So
+// when the parsed instants are equal, the digits past the ninth decide. They extend the same instant
+// whatever the zone offset, so comparing them across offsets is sound.
+//
+// Rejected alternative: refusing more than nine fractional digits at PUT. dp1-go profile.Accept accepts
+// such a profile, so a consumer would take what this feed refused to store.
+func compareProfileUpdated(a time.Time, aRaw string, b time.Time, bRaw string) int {
+	if c := a.Compare(b); c != 0 {
+		return c
+	}
+	da, db := subNanosecondDigits(aRaw), subNanosecondDigits(bRaw)
+	// Trailing zeros are trimmed, so right-padding the shorter run with zeros makes a byte comparison
+	// of the two runs a numeric one.
+	for len(da) < len(db) {
+		da += "0"
+	}
+	for len(db) < len(da) {
+		db += "0"
+	}
+	return strings.Compare(da, db)
+}
+
+// subNanosecondDigits returns the fractional-second digits of an RFC 3339 time past the ninth, with
+// trailing zeros removed ("" when there are none). The first '.' is the fraction's: the date, the time
+// and the offset contain none.
+func subNanosecondDigits(v string) string {
+	i := strings.IndexByte(v, '.')
+	if i < 0 {
+		return ""
+	}
+	j := i + 1
+	for j < len(v) && v[j] >= '0' && v[j] <= '9' {
+		j++
+	}
+	frac := v[i+1 : j]
+	if len(frac) <= 9 {
+		return ""
+	}
+	return strings.TrimRight(frac[9:], "0")
 }
 
 // mapProfileAcceptError turns a profile.Accept refusal into this package's error kinds. A schema failure
 // keeps wrapping dp1.ErrValidation, so it reaches the client as validation_error like any other document.
+//
+// Every refusal of profile.Accept is about the submitted bytes, so none may surface as a 500. Besides the
+// named sentinels, Accept returns two bare ErrNotAccepted wraps: a decode failure after schema validation,
+// and an "updated" that time.RFC3339 cannot parse although the schema's date-time format admitted it (the
+// SDK parser rejects RFC 3339's lower-case "t"/"z", which the schema allows). The parse failure carries a
+// *time.ParseError and becomes invalid_timestamp; anything else still wrapping ErrNotAccepted becomes
+// ErrProfileNotAccepted (400). Only an error that is not an Accept refusal at all is passed through.
 func mapProfileAcceptError(err error) error {
+	var parseErr *time.ParseError
 	switch {
+	case errors.Is(err, dp1.ErrValidation):
+		return err
 	case errors.Is(err, profile.ErrSubjectMismatch):
 		return ErrProfileSubjectMismatch
 	case errors.Is(err, profile.ErrNoVerifiedSignature):
@@ -215,6 +275,10 @@ func mapProfileAcceptError(err error) error {
 		return ErrProfileSignerNotAccepted
 	case errors.Is(err, profile.ErrUpdatedInFuture):
 		return fmt.Errorf("%w: profile updated is more than %s ahead of server time", ErrInvalidTimestamp, profile.MaxFutureSkew)
+	case errors.As(err, &parseErr):
+		return fmt.Errorf("%w: profile updated is not an RFC 3339 time this feed can parse: %w", ErrInvalidTimestamp, err)
+	case errors.Is(err, profile.ErrNotAccepted):
+		return fmt.Errorf("%w: %w", ErrProfileNotAccepted, err)
 	default:
 		return err
 	}

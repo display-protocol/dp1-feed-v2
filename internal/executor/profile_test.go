@@ -182,6 +182,10 @@ func TestPutProfile_Refusals(t *testing.T) {
 			executor.IsProfileForbiddenError},
 		{"updated too far in the future", alice.did, signedProfile(t, alice.did, ts(time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
 			executor.IsInvalidTimestampError},
+		// RFC 3339 allows lower-case "t"/"z" and the schema admits it, but the SDK's time.RFC3339 parse
+		// does not: a client-format refusal, never a 500.
+		{"updated with lower-case t and z", alice.did, signedProfile(t, alice.did, "2026-12-10t00:00:00z", "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
+			executor.IsInvalidTimestampError},
 		{"one signature does not verify", alice.did, unverifiable(), executor.IsSignatureVerificationError},
 		{"schema invalid", alice.did, []byte(`{"profileVersion":"0.1.0","entity":{"name":"A","key":"` + alice.did + `"},"signatures":[]}`),
 			executor.IsDP1ValidationError},
@@ -320,5 +324,39 @@ func TestNormalizeProfileKey_AgreesWithSameDID(t *testing.T) {
 	}
 	if got := executor.NormalizeProfileKey("did:pkh:eip155:1:0xAB"); !strings.HasSuffix(got, ":0xab") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// "updated" values that differ only past the ninth fractional digit still order: time.Time stops at
+// nanoseconds, but the schema admits more digits and a strictly newer one must replace (bot F2, #48).
+func TestPutProfile_ReplaceOrderPastNanoseconds(t *testing.T) {
+	alice := newEd25519ProfileSigner(t)
+	byAlice := map[string]profileSigner{profile.RoleSubject: alice}
+	ctx := context.Background()
+	st := newProfileStore()
+	e := profileExecutor(st)
+
+	base := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000000000")
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"1Z", "v1", byAlice)); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	// Same value with a trailing zero: equal, so stale.
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"10Z", "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+		t.Fatalf("equal past ns: %v", err)
+	}
+	// Nine digits only (sub-ns part zero) is older than ...1.
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"Z", "v0", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+		t.Fatalf("older past ns: %v", err)
+	}
+	// Strictly newer past the ninth digit replaces.
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"2Z", "v2", byAlice)); err != nil {
+		t.Fatalf("newer past ns: %v", err)
+	}
+	// And a longer run that is numerically larger ("...21" > "...2").
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"21Z", "v3", byAlice)); err != nil {
+		t.Fatalf("longer newer past ns: %v", err)
+	}
+	if st.puts != 3 {
+		t.Fatalf("puts = %d, want 3", st.puts)
 	}
 }

@@ -701,13 +701,16 @@ paths:
         3. a verifying signer is the subject itself (`kid` equal to `entity.key`) or a publisher DID the
            operator listed in `profiles.trusted_publishers` (`403 forbidden` otherwise). The declared
            `role` is not consulted: it is outside the signed bytes;
-        4. `updated` is no more than five minutes ahead of server time (`400 invalid_timestamp`);
+        4. `updated` parses as RFC 3339 with upper-case `T`/`Z` (dp1-go's parser refuses the lower-case
+           forms the schema admits) and is no more than five minutes ahead of server time
+           (`400 invalid_timestamp`);
         5. **every** signature verifies (`400 signature_verification_failed`) — stricter than profile.md
            §5.1, which lets a consumer ignore signatures it cannot verify; this feed does not host bytes
            carrying a signature nobody can check;
         6. against the stored profile: identical bytes are an idempotent `200`; a publisher-signed
            profile never replaces one the subject signed (`409`); otherwise `updated` must be strictly
-           newer than the stored one's (`409`). That is the rollback and replay protection.
+           newer than the stored one's (`409`), compared at full written precision. That is the rollback
+           and replay protection.
 
         A lost race between two writers is `409 conflict`; re-read and retry. There is no DELETE:
         withdrawing a profile is undefined in profile.md §1.2.

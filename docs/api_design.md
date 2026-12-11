@@ -586,7 +586,8 @@ Mapping is implemented in `internal/httpserver/errors.go`. Common cases:
 | **400** | `invalid_id` | User-provided `id` is not a valid UUID (`IsInvalidIDError`). |
 | **400** | `bad_request` | Malformed delete-intent, or its `action`/`target` disagree with the stored resource (`IsDeleteRequestError`); or a document with no declared owners carries more than one owner-role signature (`IsInvalidSubmissionError`). |
 | **401** | `unauthorized` | Missing authentication — a mutating request whose body carries no signatures (`IsSignaturesRequiredError`; also enforced by `RequireSignatures`). |
-| **400** | `bad_request` | Profile: the path key is not a DID, or the profile's `entity.key` is not the path key. |
+| **400** | `bad_request` | Profile: the path key is not a DID, the profile's `entity.key` is not the path key, or dp1-go `profile.Accept` refused it for a reason the feed does not name (`IsProfileBadRequestError`). |
+| **400** | `invalid_timestamp` | Profile: `updated` is more than five minutes ahead of server time, or is not an RFC 3339 time dp1-go can parse (it refuses lower-case `t`/`z`, which the schema admits). |
 | **403** | `forbidden` | Profile: the signatures verify but none is by the subject or an allowlisted publisher. |
 | **409** | `conflict` | Profile: `updated` is not newer than the stored profile's, or a publisher-signed profile would replace a subject-signed one. |
 | **403** | `forbidden` | Signature is valid but the signer is not an owner acting in the owner role, a PUT tried to remove a stored owner, or it added an owner whose key did not sign the document in the owner role (`IsForbiddenError`). |
@@ -619,7 +620,7 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 - The API does **not** define **`Idempotency-Key`** or similar headers.
 - **GET** and **DELETE** are safe to retry with usual caveats (delete twice may 404; a retried delete-intent must still fall within the freshness window).
 - **POST** creates a new resource; retries may create duplicates unless the client deduplicates.
-- **PUT** on a profile is ordered by the profile's own `updated`, not by arrival: re-sending the stored profile is a `200` no-op, an older or equal `updated` is a `409`.
+- **PUT** on a profile is ordered by the profile's own `updated`, not by arrival: re-sending the stored profile is a `200` no-op, an older or equal `updated` is a `409`. `updated` is compared at full written precision: digits past the ninth fractional digit still order two versions.
 - **PUT** on a playlist or channel is last-write-wins; retries should send the same body if the intent is to repeat the same mutation. Repeating a `PUT` whose document is already stored changes nothing and emits nothing (see "Channel notifications" → *A `PUT` that changes nothing is not a write*), so a retried or scheduled re-submission is safe.
 
 Document any future idempotency strategy in OpenAPI and here before implementing.
