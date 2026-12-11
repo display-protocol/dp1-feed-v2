@@ -69,6 +69,13 @@ func RegisterRoutes(r *gin.Engine, h *Handler, cfg *config.Config, log *zap.Logg
 			v1.DELETE("/channels/:id", extensionsDisabled)
 		}
 
+		// Signed DP-1 Profiles (core profile.md). Core, so not behind extensions.enabled. PUT only — no
+		// POST (the key in the path is the identity), no DELETE (withdrawal is undefined in profile.md
+		// §1.2), no list. The PUT body is the bare profile; RequireSignatures still pre-filters an
+		// unsigned one. See executor/profile.go for the write rules.
+		v1.GET("/profiles/:key", h.GetProfile)
+		v1.PUT("/profiles/:key", mutationDeadline, RequireSignatures(log), h.PutProfile)
+
 		v1.GET("/playlist-items", h.ListPlaylistItems)
 		v1.GET("/playlist-items/:id", h.GetPlaylistItem)
 	}

@@ -96,6 +96,7 @@ func main() {
 		executor.WithIntentClockSkew(cfg.Auth.IntentMaxClockSkew),
 		executor.WithMaxPlaylistReferences(cfg.Playlist.MaxPlaylistReferences),
 		executor.WithMaxResolvedBytes(cfg.Playlist.MaxResolvedBytes),
+		executor.WithProfileTrustedPublishers(cfg.Profiles.TrustedPublishers),
 	}
 	if len(cfg.Notifications.Clients) > 0 {
 		privateKey, err := notification.ParseP256PrivateKeyHex(cfg.Notifications.PrivateKeyHex)

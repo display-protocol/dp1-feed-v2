@@ -4,6 +4,7 @@ go 1.25.0
 
 require (
 	github.com/display-protocol/dp1-go v0.10.0
+	github.com/ethereum/go-ethereum v1.17.2
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-migrate/migrate/v4 v4.18.1
@@ -43,7 +44,6 @@ require (
 	github.com/docker/go-connections v0.5.0 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/ethereum/c-kzg-4844/v2 v2.1.6 // indirect
-	github.com/ethereum/go-ethereum v1.17.2 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.12 // indirect
 	github.com/gin-contrib/sse v1.1.0 // indirect
@@ -124,3 +124,5 @@ require (
 )
 
 tool go.uber.org/mock/mockgen
+
+replace github.com/display-protocol/dp1-go => github.com/display-protocol/dp1-go v0.10.1-0.20261211072600-44137f8c7bb4

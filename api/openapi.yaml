@@ -9,6 +9,11 @@ info:
     - DP-1 playlist management with v1.1+ multisig support
     - Channel management (requires extensions enabled)
     - Playlist item indexing and querying
+    - Hosting of signed DP-1 Profiles (`/api/v1/profiles/{key}`), the documents an Entity's `ref` points to
+
+    Profiles follow their own, smaller rules (see the `profiles` tag): no owner set, no signed intent,
+    no feed co-signature, stored and served byte-for-byte. Everything below about owners, intents and
+    the `feed` signature applies to playlists and channels only.
 
     Playlist-groups (exhibitions) are not served. DP-1 removed the beta Playlist-Group object on
     2026-07-31 in favor of Channels; every `/api/v1/playlist-groups` route answers the generic `404`
@@ -78,6 +83,11 @@ tags:
     description: DP-1 channel management (extensions)
   - name: playlist-items
     description: Indexed playlist items
+  - name: profiles
+    description: >-
+      Signed DP-1 Profiles (core v1.2.0 profile.md), one per subject DID. The URL
+      `{publicBaseURL}/api/v1/profiles/{key}` is stable per key and is what a document puts in an
+      Entity's `ref`.
 
 paths:
   /health:
@@ -638,8 +648,137 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/profiles/{key}:
+    get:
+      tags: [profiles]
+      summary: Get profile
+      description: |
+        Returns the signed DP-1 Profile stored for the subject DID `key`, byte-for-byte as it was PUT.
+        The feed adds no signature of its own and rewrites nothing, so the response verifies exactly as
+        the signer produced it.
+
+        The key is compared as profile.md §4.3 compares DIDs: as written, except that the address of a
+        `did:pkh:eip155` DID is case-insensitive (a checksummed and a lower-case address name one
+        profile; the chain id is part of the key). Hosting does not make a profile trusted — a consumer
+        still applies profile.md §4.2 itself, including whom it trusts as a publisher.
+
+        Strong `ETag` (SHA-256 of the body) and `If-None-Match` (304) apply.
+      parameters:
+        - $ref: '#/components/parameters/ProfileKey'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: Profile document
+          headers:
+            ETag:
+              $ref: '#/components/headers/IndividualGETETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '304':
+          description: Not Modified — If-None-Match matched the current ETag; response body is empty
+          headers:
+            ETag:
+              $ref: '#/components/headers/IndividualGETETag'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [profiles]
+      summary: Create or replace profile
+      description: |
+        Stores the signed Profile in the body as the profile of `key`. The body is the bare profile — no
+        `{document, authorization}` envelope and no signed intent: the profile's own `updated`, inside its
+        signed bytes, is what orders versions.
+
+        Accepted when, in order:
+        1. it validates against the DP-1 Profile schema (`400 validation_error`);
+        2. at least one signature verifies (`400 signature_verification_failed`), and its `entity.key` is
+           the path key (`400 bad_request`);
+        3. a verifying signer is the subject itself (`kid` equal to `entity.key`) or a publisher DID the
+           operator listed in `profiles.trusted_publishers` (`403 forbidden` otherwise). The declared
+           `role` is not consulted: it is outside the signed bytes;
+        4. `updated` is no more than five minutes ahead of server time (`400 invalid_timestamp`);
+        5. **every** signature verifies (`400 signature_verification_failed`) — stricter than profile.md
+           §5.1, which lets a consumer ignore signatures it cannot verify; this feed does not host bytes
+           carrying a signature nobody can check;
+        6. against the stored profile: identical bytes are an idempotent `200`; a publisher-signed
+           profile never replaces one the subject signed (`409`); otherwise `updated` must be strictly
+           newer than the stored one's (`409`). That is the rollback and replay protection.
+
+        A lost race between two writers is `409 conflict`; re-read and retry. There is no DELETE:
+        withdrawing a profile is undefined in profile.md §1.2.
+      parameters:
+        - $ref: '#/components/parameters/ProfileKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Profile'
+      responses:
+        '200':
+          description: Replaced, or identical to the stored profile; body is the stored profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '201':
+          description: Created; body is the stored profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: The signatures verify, but none is by the subject or an allowlisted publisher.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: forbidden
+                message: profile is not signed by its subject or by a publisher this feed accepts
+        '409':
+          description: >-
+            Refused against the stored profile: `updated` is not newer, a publisher-signed profile would
+            replace a subject-signed one, or a concurrent write won.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                stale:
+                  value:
+                    error: conflict
+                    message: 'profile "updated" must be newer than the stored profile''s (stored 2026-12-10T00:00:00Z, submitted 2026-12-09T00:00:00Z)'
+                subjectSigned:
+                  value:
+                    error: conflict
+                    message: the stored profile is signed by its subject; a publisher-signed profile cannot replace it
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+
 components:
   parameters:
+    ProfileKey:
+      name: key
+      in: path
+      required: true
+      description: >-
+        The subject's DID, as in the profile's `entity.key` (for example `did:key:z6Mk…` or
+        `did:pkh:eip155:1:0x…`). `did:pkh:eip155` addresses are matched case-insensitively.
+      schema:
+        type: string
+        pattern: '^did:.+'
+      example: did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH
+
     IdOrSlug:
       name: id
       in: path
@@ -1468,6 +1607,40 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Link'
+        ref:
+          type: string
+          format: uri
+          description: >-
+            Absolute URI of a signed, updatable Profile of this entity (DP-1 core profile.md), for example
+            this feed's `/api/v1/profiles/{key}`. An entity with `ref` must carry `key`, equal to the
+            profile's `entity.key`; the other members stay the offline fallback.
+
+    Profile:
+      type: object
+      description: >-
+        A signed DP-1 Profile (core v1.2.0 profile.md, schemas/profile.json, profileVersion 0.1.0): an
+        updatable description of one person or organization that an Entity points to with `ref`. Its
+        `entity` is an Entity with `key` required and without `role` or `ref`. The full value-level
+        schema is dp1-go's; this summary does not restate it.
+      required: [profileVersion, updated, entity, signatures]
+      properties:
+        profileVersion:
+          type: string
+          example: 0.1.0
+        updated:
+          type: string
+          format: date-time
+          description: When this version was written. Inside the signed bytes; orders versions.
+        entity:
+          $ref: '#/components/schemas/Entity'
+        signatures:
+          type: array
+          minItems: 1
+          description: >-
+            DP-1 §7.1 signatures. Role `subject` when the subject signs, `publisher` when someone signs on
+            its behalf; trust follows the `kid`, not the role.
+          items:
+            $ref: '#/components/schemas/Signature'
 
     Thumbnail:
       type: object

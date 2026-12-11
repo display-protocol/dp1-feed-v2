@@ -119,6 +119,34 @@ type ChannelRecord struct {
 	MembersDigest string
 }
 
+// ProfileTrust is why a stored profile was accepted (DP-1 core profile.md §4.3). It is the column the
+// replace order reads: a publisher-signed profile never replaces a subject-signed one.
+type ProfileTrust string
+
+const (
+	// ProfileTrustSubject: the subject's own key (entity.key) signed the profile.
+	ProfileTrustSubject ProfileTrust = "subject"
+	// ProfileTrustPublisher: a publisher on this feed's allowlist signed it on the subject's behalf.
+	ProfileTrustPublisher ProfileTrust = "publisher"
+)
+
+// ProfileRecord is one stored DP-1 Profile.
+//
+// Raw is the body exactly as the client PUT it (stored as bytes, not jsonb — see migration 000010), so
+// it is served byte-for-byte and never co-signed by the feed: a feed signature on a profile would make a
+// consumer that trusts the feed's key accept every profile stored here (profile.md §4.3 goes by kid).
+type ProfileRecord struct {
+	// SubjectKey is the profile's entity.key in the feed's normal form (executor.NormalizeProfileKey).
+	SubjectKey string
+	Trust      ProfileTrust
+	// SignerKid is the kid whose signature made the profile acceptable: the subject's when it signed.
+	SignerKid string
+	Raw       json.RawMessage
+	CreatedAt time.Time
+	// UpdatedAt is the row's generation token (conditional writes), not the profile's own "updated".
+	UpdatedAt time.Time
+}
+
 // PlaylistItemRecord is a denormalized playlist item from playlist_item_index.
 type PlaylistItemRecord struct {
 	ItemID     uuid.UUID
@@ -267,6 +295,15 @@ type Store interface {
 	ListPlaylistsInChannel(ctx context.Context, idOrSlug string) ([]PlaylistRecord, error)
 	// DeleteChannel removes a channel row, conditional on expectedUpdatedAt (see UpdatePlaylist).
 	DeleteChannel(ctx context.Context, idOrSlug string, expectedUpdatedAt time.Time) error
+
+	// GetProfile loads the profile stored for subjectKey (already normalized), or ErrNotFound.
+	GetProfile(ctx context.Context, subjectKey string) (*ProfileRecord, error)
+	// PutProfile writes rec (SubjectKey, Trust, SignerKid, Raw) for rec.SubjectKey and returns the stored
+	// row. With expectedUpdatedAt nil it inserts and refuses with ErrConcurrentModification when a row
+	// already exists; otherwise it updates the row only if its updated_at still equals
+	// *expectedUpdatedAt (ErrConcurrentModification when it moved, ErrNotFound when the row is gone).
+	// Either way the decision the executor made on the row it read is bound to that exact generation.
+	PutProfile(ctx context.Context, rec *ProfileRecord, expectedUpdatedAt *time.Time) (*ProfileRecord, error)
 }
 
 // TestProvider supplies a [Store] for integration contract tests and manages per-test cleanup.

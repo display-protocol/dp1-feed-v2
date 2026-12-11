@@ -718,3 +718,22 @@ server:
 		t.Fatalf("expected default fetch max body bytes")
 	}
 }
+
+func TestLoad_profileTrustedPublishers(t *testing.T) {
+	t.Setenv("DP1_FEED_DATABASE_URL", "postgres://from-env/db")
+	t.Setenv("DP1_FEED_SIGNING_KEY_HEX", testSeedHex)
+
+	t.Setenv("DP1_FEED_PROFILE_TRUSTED_PUBLISHERS", " did:key:z6MkA , ,did:pkh:eip155:1:0xAb ")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Profiles.TrustedPublishers; len(got) != 2 || got[0] != "did:key:z6MkA" || got[1] != "did:pkh:eip155:1:0xAb" {
+		t.Fatalf("trusted publishers = %#v", got)
+	}
+
+	t.Setenv("DP1_FEED_PROFILE_TRUSTED_PUBLISHERS", "did:key:z6MkA,not-a-did")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "must be a DID") {
+		t.Fatalf("non-DID publisher: err = %v", err)
+	}
+}

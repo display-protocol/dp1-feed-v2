@@ -81,6 +81,14 @@ type Executor interface {
 	// DeleteChannel verifies the signed delete-intent against the stored publisher, then removes the channel row (membership CASCADE).
 	DeleteChannel(ctx context.Context, idOrSlug string, req *models.SignedDeleteRequest) error
 
+	// GetProfile returns the signed DP-1 Profile stored for the DID key (normalized; see
+	// NormalizeProfileKey), or store.ErrNotFound.
+	GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error)
+	// PutProfile stores raw, a signed DP-1 Profile, as the profile of the DID key: signed by that key or
+	// an allowlisted publisher, and newer than the stored one (see profile.go). created reports an insert.
+	// The feed does not co-sign profiles; raw is stored and served verbatim.
+	PutProfile(ctx context.Context, key string, raw []byte) (rec *store.ProfileRecord, created bool, err error)
+
 	// APIInfo returns deployment metadata for GET /api/v1.
 	APIInfo(version string) map[string]any
 }
@@ -96,6 +104,9 @@ type impl struct {
 	intentSkew         time.Duration
 	maxRefs            int
 	maxResolvedBytes   int64
+	// profilePublishers are the publisher kids whose signature lets a profile be stored on a subject's
+	// behalf (WithProfileTrustedPublishers; see profile.go).
+	profilePublishers []string
 }
 
 // Option configures optional executor side-effect boundaries.
@@ -783,6 +794,7 @@ func (e *impl) APIInfo(version string) map[string]any {
 			"playlists":     "/api/v1/playlists",
 			"channels":      "/api/v1/channels",
 			"playlistItems": "/api/v1/playlist-items",
+			"profiles":      "/api/v1/profiles/{key}",
 			"health":        "/api/v1/health",
 		},
 		"documentation": "https://github.com/display-protocol/dp1",

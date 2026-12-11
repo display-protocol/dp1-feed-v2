@@ -107,7 +107,8 @@ TRUNCATE TABLE
 	playlist_item_index,
 	channel_members,
 	channels,
-	playlists
+	playlists,
+	profiles
 RESTART IDENTITY CASCADE`
 
 	if _, err := p.pool.Exec(ctx, truncateAll); err != nil {

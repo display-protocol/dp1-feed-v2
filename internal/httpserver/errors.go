@@ -68,6 +68,17 @@ func mapExecutorError(err error) (status int, code, msg string) {
 	if executor.IsForbiddenError(err) {
 		return http.StatusForbidden, "forbidden", err.Error()
 	}
+	// Profile refusals are checked before the generic kinds below: ErrProfileSignerNotAccepted is a 403
+	// (who signed), the two conflicts are 409 (the stored profile wins), and the request-shape errors 400.
+	if executor.IsProfileForbiddenError(err) {
+		return http.StatusForbidden, "forbidden", err.Error()
+	}
+	if executor.IsProfileConflictError(err) {
+		return http.StatusConflict, "conflict", err.Error()
+	}
+	if executor.IsProfileBadRequestError(err) {
+		return http.StatusBadRequest, "bad_request", err.Error()
+	}
 	if executor.IsIntentError(err) {
 		return http.StatusBadRequest, "bad_request", err.Error()
 	}
