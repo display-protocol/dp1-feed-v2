@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -358,5 +359,42 @@ func TestPutProfile_ReplaceOrderPastNanoseconds(t *testing.T) {
 	}
 	if st.puts != 3 {
 		t.Fatalf("puts = %d, want 3", st.puts)
+	}
+}
+
+// A long run of fractional digits past the ninth must order correctly at a cost linear in its length.
+// The comparator once right-padded the shorter run one "0" at a time, which allocated ~2.3 GB for the
+// 65,536-digit run below (bot F3, #48); the bound here is far above what a linear comparison needs and
+// far below what the quadratic one used.
+func TestPutProfile_ReplaceOrderLongFractionIsLinear(t *testing.T) {
+	alice := newEd25519ProfileSigner(t)
+	byAlice := map[string]profileSigner{profile.RoleSubject: alice}
+	ctx := context.Background()
+	st := newProfileStore()
+	e := profileExecutor(st)
+
+	base := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000000000")
+	long := base + strings.Repeat("0", 65535) + "1Z"
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, long, "v1", byAlice)); err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	// Equal at the nanosecond; past it, ".1" beats ".000…01", so this replaces.
+	newer := signedProfile(t, alice.did, base+"1Z", "v2", byAlice)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, _, err := e.PutProfile(ctx, alice.did, newer); err != nil {
+		t.Fatalf("newer: %v", err)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 64<<20 {
+		t.Fatalf("replace allocated %d bytes, want well under 64 MiB", got)
+	}
+	// And the long run is older than the short one, so it cannot come back.
+	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, long, "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+		t.Fatalf("older long run: %v", err)
+	}
+	if st.puts != 2 {
+		t.Fatalf("puts = %d, want 2", st.puts)
 	}
 }

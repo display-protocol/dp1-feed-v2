@@ -20,6 +20,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -223,15 +224,16 @@ func compareProfileUpdated(a time.Time, aRaw string, b time.Time, bRaw string) i
 		return c
 	}
 	da, db := subNanosecondDigits(aRaw), subNanosecondDigits(bRaw)
-	// Trailing zeros are trimmed, so right-padding the shorter run with zeros makes a byte comparison
-	// of the two runs a numeric one.
-	for len(da) < len(db) {
-		da += "0"
+	// Both runs are fractional digits with trailing zeros trimmed. Compare the common prefix digit by
+	// digit; if it is equal, the longer run is the larger value, because its remainder ends in a non-zero
+	// digit. This is the same order as right-padding the shorter run with zeros, without building the
+	// padding: the run length is attacker-controlled (any signer can write tens of thousands of digits),
+	// so the comparison must stay linear in the input and allocate nothing.
+	n := min(len(da), len(db))
+	if c := strings.Compare(da[:n], db[:n]); c != 0 {
+		return c
 	}
-	for len(db) < len(da) {
-		db += "0"
-	}
-	return strings.Compare(da, db)
+	return cmp.Compare(len(da), len(db))
 }
 
 // subNanosecondDigits returns the fractional-second digits of an RFC 3339 time past the ninth, with
