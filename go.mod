@@ -3,7 +3,7 @@ module github.com/display-protocol/dp1-feed-v2
 go 1.25.0
 
 require (
-	github.com/display-protocol/dp1-go v0.10.0
+	github.com/display-protocol/dp1-go v0.11.0
 	github.com/ethereum/go-ethereum v1.17.2
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-gonic/gin v1.12.0
@@ -124,5 +124,3 @@ require (
 )
 
 tool go.uber.org/mock/mockgen
-
-replace github.com/display-protocol/dp1-go => github.com/display-protocol/dp1-go v0.10.1-0.20261211072600-44137f8c7bb4

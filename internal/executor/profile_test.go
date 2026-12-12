@@ -183,10 +183,6 @@ func TestPutProfile_Refusals(t *testing.T) {
 			executor.IsProfileForbiddenError},
 		{"updated too far in the future", alice.did, signedProfile(t, alice.did, ts(time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
 			executor.IsInvalidTimestampError},
-		// RFC 3339 allows lower-case "t"/"z" and the schema admits it, but the SDK's time.RFC3339 parse
-		// does not: a client-format refusal, never a 500.
-		{"updated with lower-case t and z", alice.did, signedProfile(t, alice.did, "2026-12-10t00:00:00z", "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
-			executor.IsInvalidTimestampError},
 		{"one signature does not verify", alice.did, unverifiable(), executor.IsSignatureVerificationError},
 		{"schema invalid", alice.did, []byte(`{"profileVersion":"0.1.0","entity":{"name":"A","key":"` + alice.did + `"},"signatures":[]}`),
 			executor.IsDP1ValidationError},
