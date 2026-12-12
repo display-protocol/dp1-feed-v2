@@ -1337,6 +1337,53 @@ components:
           description: Base64-encoded signature
           example: "dGVzdC1zaWduYXR1cmU="
 
+    ProfileSignature:
+      type: object
+      additionalProperties: false
+      description: >-
+        Signature on a DP-1 Profile (profile.md §5.1). Same shape as `Signature`, with the Profile role
+        vocabulary. The role is the signer's own claim and is not covered by `sig`; trust follows `kid`.
+      required:
+        - alg
+        - kid
+        - ts
+        - payload_hash
+        - role
+        - sig
+      properties:
+        alg:
+          type: string
+          description: >-
+            Signature algorithm. On incoming signatures the feed verifies `ed25519` (`kid` is an
+            Ed25519 `did:key`) and `eip191` (`kid` is a `did:pkh:eip155` identifier); send these values
+            in lowercase. Every entry in a `signatures` array must verify, so a request carrying any
+            other algorithm is refused with 400 and nothing is written, even when its other entries are
+            valid. That includes `ecdsa-secp256k1` and `ecdsa-p256`, which the DP-1 spec lists but this
+            feed does not verify. The feed never adds its own signature to a stored profile.
+          example: "ed25519"
+        kid:
+          type: string
+          description: DID key identifier (e.g., did:key:z6Mk...)
+          example: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
+        ts:
+          type: string
+          format: date-time
+          description: RFC3339 timestamp when signature was created
+          example: "2025-06-01T12:00:00Z"
+        payload_hash:
+          type: string
+          description: SHA-256 hash of the canonicalized JSON payload (JCS)
+          example: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        role:
+          type: string
+          description: Role of the signer
+          enum: ["subject", "publisher", "institution", "agent", "feed"]
+          example: "subject"
+        sig:
+          type: string
+          description: Base64-encoded signature
+          example: "dGVzdC1zaWduYXR1cmU="
+
     # Mutation envelopes are route-specific: each PUT/DELETE below pins the document shape, the action,
     # and the target type it accepts, so a client generated from this document cannot construct a request
     # the server will reject.
@@ -1643,7 +1690,7 @@ components:
             DP-1 §7.1 signatures. Role `subject` when the subject signs, `publisher` when someone signs on
             its behalf; trust follows the `kid`, not the role.
           items:
-            $ref: '#/components/schemas/Signature'
+            $ref: '#/components/schemas/ProfileSignature'
 
     Thumbnail:
       type: object
