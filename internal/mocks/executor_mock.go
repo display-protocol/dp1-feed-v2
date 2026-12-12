@@ -162,6 +162,21 @@ func (mr *MockExecutorMockRecorder) GetPlaylistItem(ctx, itemID any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPlaylistItem", reflect.TypeOf((*MockExecutor)(nil).GetPlaylistItem), ctx, itemID)
 }
 
+// GetProfile mocks base method.
+func (m *MockExecutor) GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProfile", ctx, key)
+	ret0, _ := ret[0].(*store.ProfileRecord)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProfile indicates an expected call of GetProfile.
+func (mr *MockExecutorMockRecorder) GetProfile(ctx, key any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockExecutor)(nil).GetProfile), ctx, key)
+}
+
 // ListChannels mocks base method.
 func (m *MockExecutor) ListChannels(ctx context.Context, limit int, cursor string, sort store.SortOrder, curatorFilter, publisherFilter string) ([]store.ChannelRecord, string, error) {
 	m.ctrl.T.Helper()
@@ -208,6 +223,22 @@ func (m *MockExecutor) ListPlaylists(ctx context.Context, limit int, cursor stri
 func (mr *MockExecutorMockRecorder) ListPlaylists(ctx, limit, cursor, sort, channelFilter, curatorFilter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPlaylists", reflect.TypeOf((*MockExecutor)(nil).ListPlaylists), ctx, limit, cursor, sort, channelFilter, curatorFilter)
+}
+
+// PutProfile mocks base method.
+func (m *MockExecutor) PutProfile(ctx context.Context, key string, raw []byte) (*store.ProfileRecord, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutProfile", ctx, key, raw)
+	ret0, _ := ret[0].(*store.ProfileRecord)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// PutProfile indicates an expected call of PutProfile.
+func (mr *MockExecutorMockRecorder) PutProfile(ctx, key, raw any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutProfile", reflect.TypeOf((*MockExecutor)(nil).PutProfile), ctx, key, raw)
 }
 
 // ReplaceChannel mocks base method.

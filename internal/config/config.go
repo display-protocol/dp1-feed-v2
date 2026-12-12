@@ -34,6 +34,19 @@ type Config struct {
 	Playlist      PlaylistConfig     `yaml:"playlist"`
 	CORS          CORSConfig         `yaml:"cors"`
 	Notifications NotificationConfig `yaml:"notifications"`
+	Profiles      ProfilesConfig     `yaml:"profiles"`
+}
+
+// ProfilesConfig controls hosting of signed DP-1 Profiles (PUT/GET /api/v1/profiles/{key}).
+type ProfilesConfig struct {
+	// TrustedPublishers are the signer DIDs (kids) whose signature lets the feed store a profile on a
+	// subject's behalf (profile.md §4.3 "publisher"). A subject may always store its own profile; nobody
+	// else may unless listed here. Empty (the default) means only self-signed profiles are accepted.
+	//
+	// This is a host policy, not a trust grant to consumers: each consumer still decides whom it trusts.
+	// It exists because signing is permissionless, so without it any key could overwrite the profile a
+	// publisher keeps here for someone. Env: DP1_FEED_PROFILE_TRUSTED_PUBLISHERS (comma-separated).
+	TrustedPublishers []string `yaml:"trusted_publishers"`
 }
 
 // NotificationConfig controls outbound channel lifecycle delivery.
@@ -316,6 +329,15 @@ func applyEnv(cfg *Config) error {
 		}
 		cfg.Notifications.Clients = clients
 	}
+	if v := os.Getenv(envPrefix + "PROFILE_TRUSTED_PUBLISHERS"); v != "" {
+		var kids []string
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				kids = append(kids, part)
+			}
+		}
+		cfg.Profiles.TrustedPublishers = kids
+	}
 	if v := os.Getenv(envPrefix + "WEBHOOK_PRIVATE_KEY_HEX"); v != "" {
 		cfg.Notifications.PrivateKeyHex = v
 	}
@@ -384,6 +406,13 @@ func (c *Config) validate() error {
 	// fail writes once extensions were switched on.
 	if c.Server.WriteTimeout <= c.Playlist.FetchTimeout+c.Server.ResponseWriteReserve {
 		return fmt.Errorf("server write timeout must exceed playlist fetch timeout plus response write reserve")
+	}
+	for i, kid := range c.Profiles.TrustedPublishers {
+		kid = strings.TrimSpace(kid)
+		if !strings.HasPrefix(kid, "did:") || len(kid) <= len("did:") {
+			return fmt.Errorf("profiles trusted publisher %d must be a DID, got %q", i, kid)
+		}
+		c.Profiles.TrustedPublishers[i] = kid
 	}
 	if c.Playlist.MaxPlaylistReferences < 0 {
 		return fmt.Errorf("max playlist references must not be negative")

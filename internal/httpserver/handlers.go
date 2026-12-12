@@ -385,3 +385,52 @@ func (h *Handler) DeleteChannel(c *gin.Context) {
 	}
 	c.Status(http.StatusNoContent)
 }
+
+// GetProfile GET /api/v1/profiles/:key. Serves the stored profile bytes verbatim under a strong ETag.
+func (h *Handler) GetProfile(c *gin.Context) {
+	rec, err := h.Exec.GetProfile(c.Request.Context(), c.Param("key"))
+	if err != nil {
+		st, code, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, msg)
+		return
+	}
+	if rec == nil {
+		h.Log.Error("get profile: nil record")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		return
+	}
+	writeBytesIndividualGET(c, rec.Raw)
+}
+
+// PutProfile PUT /api/v1/profiles/:key. The body is the bare signed Profile — no {document,
+// authorization} envelope: a profile's own "updated" orders versions, so it needs no signed intent (see
+// executor/profile.go). The bytes are not decoded into a request model here: profile.Accept validates
+// them against the schema, and the stored bytes are exactly the received ones.
+func (h *Handler) PutProfile(c *gin.Context) {
+	raw, err := c.GetRawData()
+	if err != nil {
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	if !json.Valid(raw) {
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", errTrailingBody.Error())
+		return
+	}
+	rec, created, err := h.Exec.PutProfile(c.Request.Context(), c.Param("key"), raw)
+	if err != nil {
+		h.Log.Debug("put profile", zap.Error(err))
+		st, code, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, msg)
+		return
+	}
+	if rec == nil {
+		h.Log.Error("put profile: nil record")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeDocument(c, status, rec.Raw)
+}

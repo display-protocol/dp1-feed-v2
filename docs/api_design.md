@@ -16,7 +16,7 @@
 
 ## Resource naming and URL shape
 
-- **Plural resource segments:** `/api/v1/playlists`, `/api/v1/channels`, `/api/v1/playlist-items`.
+- **Plural resource segments:** `/api/v1/playlists`, `/api/v1/channels`, `/api/v1/playlist-items`, `/api/v1/profiles`.
 - **Multi-word segments** use **kebab-case** (e.g. `playlist-items`).
 - **Single resource:** `/api/v1/playlists/{id}` where `{id}` is UUID or **slug** (same pattern for channels).
 
@@ -30,6 +30,9 @@ at `channel`. It is refused rather than ignored because an ignored filter would 
 list with a `200` that looks correct. Rows already stored in `playlist_groups` / `playlist_group_members`
 stay in the database for storage only: the application never reads or writes them, though deleting a
 playlist still cascades its membership rows out of `playlist_group_members` (see `docs/architecture.md`).
+
+**Profiles are keyed by DID, not id/slug:** `/api/v1/profiles/{key}`, where `{key}` is the subject's
+DID (a Profile has no id or slug). See *Profiles* below.
 
 Path parameter name in OpenAPI for collections is `id` (UUID or slug), not two separate path params.
 **Feed-wide resolution rule:** a value that parses as a UUID is an id and is looked up by id only;
@@ -45,7 +48,7 @@ would let a lookup resolve a value a filter could not, or vice versa.
 
 - Requests and responses use **`application/json`** unless otherwise noted.
 - Response field naming follows the **Go/json tags** used in handlers and DP-1-aligned bodies (e.g. list envelope uses **`items`**, **`hasMore`**, optional **`cursor`**). Follow existing OpenAPI schemas and `internal/httpserver` DTOs when adding fields.
-- **Document bodies are decoded strictly** (`EnableDecoderDisallowUnknownFields`, recursively), so the member set the feed accepts is exactly what the request schemas declare — a member the schema omits is a **`400`**, not a silently dropped field, because dropping it would change the bytes the client signed. The accepted set therefore tracks the `dp1-go` version in `go.mod`, and the two move together: a dependency bump that widens a document struct is also a change to `api/openapi.yaml`. As of the pinned dp1-go — **v0.9.0**, which widens no document struct over v0.7.3; the members below arrived with dp1#55, in v0.7.0 and v0.7.2 — that set includes a playlist's **`openAt`** and **`links`**, a note's **`title`** and **`author`** on the playlist and on its items, the full identity-extension **`Entity`** — `id`, `role`, `location`, `addresses`, `avatar`, `biographies`, `links` — on `curators[]`, `publisher` and a note's `author`, and, since v0.7.3 (dp1-go#17, playlists extension §3.8, dp1#63), a playlist's **`satellites[]`**.
+- **Document bodies are decoded strictly** (`EnableDecoderDisallowUnknownFields`, recursively), so the member set the feed accepts is exactly what the request schemas declare — a member the schema omits is a **`400`**, not a silently dropped field, because dropping it would change the bytes the client signed. The accepted set therefore tracks the `dp1-go` version in `go.mod`, and the two move together: a dependency bump that widens a document struct is also a change to `api/openapi.yaml`. With the members below — which arrived with dp1#55, in dp1-go v0.7.0 and v0.7.2, and were not widened again through v0.10.0 — that set includes a playlist's **`openAt`** and **`links`**, a note's **`title`** and **`author`** on the playlist and on its items, the full identity-extension **`Entity`** — `id`, `role`, `location`, `addresses`, `avatar`, `biographies`, `links` — on `curators[]`, `publisher` and a note's `author`, and, since v0.7.3 (dp1-go#17, playlists extension §3.8, dp1#63), a playlist's **`satellites[]`**. dp1-go is currently pinned (`go.mod` `replace`, until it is tagged) to display-protocol/dp1-go#23, which adds **`ref`** to the `Entity` — an absolute URI of the entity's signed Profile, which requires `key` — so `curators[].ref`, `publisher.ref` and a note author's `ref` are now accepted members.
 
 ---
 
@@ -343,6 +346,65 @@ the remainder is discarded, never buffered — at most 256 KiB of it is read, or
 
 ---
 
+## Profiles
+
+A **DP-1 Profile** (core v1.2.0 `profile.md`, display-protocol/dp1#68) is a signed, updatable
+description of one person or organization: `{profileVersion, updated, entity, signatures}`, where
+`entity.key` is the subject's DID. A document names someone inline and may add `ref` pointing at their
+profile. This feed hosts profiles so `ref` has a stable, updatable URL:
+
+```text
+{public_base_url}/api/v1/profiles/{entity.key}
+```
+
+That URL is stable per key for the life of the deployment; it is what ff-profile-publisher and ff-app
+put in `Entity.ref`.
+
+**Routes.** `GET /api/v1/profiles/{key}` and `PUT /api/v1/profiles/{key}` only. No POST (the key in the
+path is the identity), no DELETE (withdrawal is undefined in `profile.md` §1.2), no list, no filters.
+Not behind `extensions.enabled`: the Profile is core DP-1.
+
+**Key form.** `{key}` is compared as `profile.md` §4.3 compares DIDs (`profile.SameDID` in dp1-go): as
+written, except that the address of a `did:pkh:eip155` DID is case-insensitive. The feed stores the
+address lower-cased (`executor.NormalizeProfileKey`), so a checksummed and a lower-case path reach one
+row. The chain id stays part of the key.
+
+**What is accepted (PUT).** The body is the bare profile: no `{document, authorization}` envelope and no
+signed intent. `executor.PutProfile` runs dp1-go `profile.Accept` with the path key as the referring
+entry — exactly the rule a consumer applies — then adds the host's own rules:
+
+1. schema-valid; at least one signature verifies; `entity.key` equals the path key;
+2. a verifying signer is the **subject** (`kid` = `entity.key`) or a **publisher on this feed's
+   allowlist** (`profiles.trusted_publishers`, env `DP1_FEED_PROFILE_TRUSTED_PUBLISHERS`). Trust goes
+   by `kid`; the declared `role` is outside the signed bytes and is not consulted;
+3. `updated` no more than five minutes ahead of server time;
+4. **every** signature verifies — stricter than §5.1, which lets a consumer ignore one it cannot
+   verify, and consistent with how this feed treats playlists and channels;
+5. against the stored profile: identical bytes → `200`, nothing written; a publisher-signed profile
+   never replaces a subject-signed one (`409`); otherwise `updated` must be **strictly newer** (`409`).
+
+Why an allowlist: signing is permissionless, so without one any key could sign a profile with someone
+else's `entity.key` and a newer `updated`, overwrite the profile a publisher keeps here, and make every
+consumer fall back to the inline entity. A subject may always write its own profile; once it does, a
+publisher can no longer replace it. Why no signed intent: a profile's `updated` is inside its signed
+bytes, so monotonic `updated` already blocks rollback and replay, which is all the playlist/channel
+intent exists for.
+
+**What is served (GET).** The stored bytes, verbatim (the column is `BYTEA`, not `jsonb`), under a strong
+`ETag` with `If-None-Match` → `304`. The feed **never co-signs a profile**: a `feed` signature would make
+any consumer that lists the feed's key as a trusted publisher accept every profile hosted here. Hosting
+confers no trust — each consumer still applies §4.2 itself, with its own publisher list.
+
+**Stored state.** One row per subject (`profiles`, migration 000010): the accepted bytes, whether the
+subject or a publisher made it acceptable, and that signer's kid. A row stored under a publisher that is
+later removed from the allowlist stays served until replaced.
+
+**Not here:** `did:web` and Tezos signers (dp1-go verifies `ed25519` `did:key` and `eip191`
+`did:pkh:eip155` only, so a profile signed only by another method is refused), revocation, linking keys,
+profile webhooks.
+
+---
+
 ## Pagination, sorting, and filtering
 
 **Lists** (`playlists`, `channels`, `playlist-items`) share the parameters below. The
@@ -488,7 +550,7 @@ reference is stored from its own signed bytes, so its visibility applies from th
 
 - **POST** — create (open); body must carry an owner-role signature from one of its owners (see Authentication).
 - **GET** — fetch one or list.
-- **PUT** — full replacement of the document body (playlist, channel); owner-bound; a playlist's declared owners may be added but never removed, while a channel's single owner cannot change (see Authentication).
+- **PUT** — on profiles, create-or-replace keyed by DID (see Profiles). On playlists and channels, full replacement of the document body; owner-bound; a playlist's declared owners may be added but never removed, while a channel's single owner cannot change (see Authentication).
 - **DELETE** — remove resource (membership tables follow DB CASCADE rules); body is a route-specific signed delete-intent.
 - **PATCH** — not supported. A partial update is merged server-side, so no client signature can cover the result; edit by submitting a fully re-signed **PUT**.
 
@@ -524,6 +586,10 @@ Mapping is implemented in `internal/httpserver/errors.go`. Common cases:
 | **400** | `invalid_id` | User-provided `id` is not a valid UUID (`IsInvalidIDError`). |
 | **400** | `bad_request` | Malformed delete-intent, or its `action`/`target` disagree with the stored resource (`IsDeleteRequestError`); or a document with no declared owners carries more than one owner-role signature (`IsInvalidSubmissionError`). |
 | **401** | `unauthorized` | Missing authentication — a mutating request whose body carries no signatures (`IsSignaturesRequiredError`; also enforced by `RequireSignatures`). |
+| **400** | `bad_request` | Profile: the path key is not a DID, the profile's `entity.key` is not the path key, or dp1-go `profile.Accept` refused it for a reason the feed does not name (`IsProfileBadRequestError`). |
+| **400** | `invalid_timestamp` | Profile: `updated` is more than five minutes ahead of server time, or is not an RFC 3339 time dp1-go can parse (it refuses lower-case `t`/`z`, which the schema admits). |
+| **403** | `forbidden` | Profile: the signatures verify but none is by the subject or an allowlisted publisher. |
+| **409** | `conflict` | Profile: `updated` is not newer than the stored profile's, or a publisher-signed profile would replace a subject-signed one. |
 | **403** | `forbidden` | Signature is valid but the signer is not an owner acting in the owner role, a PUT tried to remove a stored owner, or it added an owner whose key did not sign the document in the owner role (`IsForbiddenError`). |
 | **404** | `not_found` | Unknown id/slug or missing row. |
 | **404** | `not_found` | The target was **deleted** between authorization and the write. Deliberately not a `409`: the id is tombstoned, so "re-read and retry" could never succeed, whereas `404` is both accurate and terminal. A resource deleted *and re-created* in that window is a `409` instead, because the row exists and a retry can succeed. |
@@ -545,7 +611,7 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 
 - **200** — OK (GET, PUT).
 - **304** — Not Modified (single-resource GET only, when `If-None-Match` matches the current `ETag`; empty body).
-- **201** — Created (POST for new playlists and channels as specified per path in OpenAPI).
+- **201** — Created (POST for new playlists and channels as specified per path in OpenAPI; `PUT /api/v1/profiles/{key}` when no profile was stored for the key).
 
 ---
 
@@ -554,7 +620,8 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 - The API does **not** define **`Idempotency-Key`** or similar headers.
 - **GET** and **DELETE** are safe to retry with usual caveats (delete twice may 404; a retried delete-intent must still fall within the freshness window).
 - **POST** creates a new resource; retries may create duplicates unless the client deduplicates.
-- **PUT** is last-write-wins; retries should send the same body if the intent is to repeat the same mutation. Repeating a `PUT` whose document is already stored changes nothing and emits nothing (see "Channel notifications" → *A `PUT` that changes nothing is not a write*), so a retried or scheduled re-submission is safe.
+- **PUT** on a profile is ordered by the profile's own `updated`, not by arrival: re-sending the stored profile is a `200` no-op, an older or equal `updated` is a `409`. `updated` is compared at full written precision: digits past the ninth fractional digit still order two versions.
+- **PUT** on a playlist or channel is last-write-wins; retries should send the same body if the intent is to repeat the same mutation. Repeating a `PUT` whose document is already stored changes nothing and emits nothing (see "Channel notifications" → *A `PUT` that changes nothing is not a write*), so a retried or scheduled re-submission is safe.
 
 Document any future idempotency strategy in OpenAPI and here before implementing.
 
