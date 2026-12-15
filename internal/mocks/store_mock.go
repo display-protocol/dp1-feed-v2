@@ -15,10 +15,9 @@ import (
 	reflect "reflect"
 	time "time"
 
+	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
-
-	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
 // MockStore is a mock of Store interface.
@@ -132,6 +131,21 @@ func (mr *MockStoreMockRecorder) GetChannel(ctx, idOrSlug any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetChannel", reflect.TypeOf((*MockStore)(nil).GetChannel), ctx, idOrSlug)
 }
 
+// GetLegacyProfile mocks base method.
+func (m *MockStore) GetLegacyProfile(ctx context.Context, subjectKey string) (*store.ProfileRecord, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLegacyProfile", ctx, subjectKey)
+	ret0, _ := ret[0].(*store.ProfileRecord)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLegacyProfile indicates an expected call of GetLegacyProfile.
+func (mr *MockStoreMockRecorder) GetLegacyProfile(ctx, subjectKey any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLegacyProfile", reflect.TypeOf((*MockStore)(nil).GetLegacyProfile), ctx, subjectKey)
+}
+
 // GetPlaylist mocks base method.
 func (m *MockStore) GetPlaylist(ctx context.Context, idOrSlug string) (*store.PlaylistRecord, error) {
 	m.ctrl.T.Helper()
@@ -193,18 +207,18 @@ func (mr *MockStoreMockRecorder) GetPlaylistItems(ctx, idOrSlug any) *gomock.Cal
 }
 
 // GetProfile mocks base method.
-func (m *MockStore) GetProfile(ctx context.Context, subjectKey string) (*store.ProfileRecord, error) {
+func (m *MockStore) GetProfile(ctx context.Context, id, signerKid string) (*store.ProfileRecord, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetProfile", ctx, subjectKey)
+	ret := m.ctrl.Call(m, "GetProfile", ctx, id, signerKid)
 	ret0, _ := ret[0].(*store.ProfileRecord)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetProfile indicates an expected call of GetProfile.
-func (mr *MockStoreMockRecorder) GetProfile(ctx, subjectKey any) *gomock.Call {
+func (mr *MockStoreMockRecorder) GetProfile(ctx, id, signerKid any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockStore)(nil).GetProfile), ctx, subjectKey)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockStore)(nil).GetProfile), ctx, id, signerKid)
 }
 
 // ListChannels mocks base method.
@@ -270,6 +284,21 @@ func (mr *MockStoreMockRecorder) ListPlaylistsInChannel(ctx, idOrSlug any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPlaylistsInChannel", reflect.TypeOf((*MockStore)(nil).ListPlaylistsInChannel), ctx, idOrSlug)
 }
 
+// ListProfiles mocks base method.
+func (m *MockStore) ListProfiles(ctx context.Context, id string) ([]store.ProfileRecord, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListProfiles", ctx, id)
+	ret0, _ := ret[0].([]store.ProfileRecord)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListProfiles indicates an expected call of ListProfiles.
+func (mr *MockStoreMockRecorder) ListProfiles(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfiles", reflect.TypeOf((*MockStore)(nil).ListProfiles), ctx, id)
+}
+
 // Ping mocks base method.
 func (m *MockStore) Ping(ctx context.Context) error {
 	m.ctrl.T.Helper()
@@ -285,18 +314,18 @@ func (mr *MockStoreMockRecorder) Ping(ctx any) *gomock.Call {
 }
 
 // PutProfile mocks base method.
-func (m *MockStore) PutProfile(ctx context.Context, rec *store.ProfileRecord, expectedUpdatedAt *time.Time) (*store.ProfileRecord, error) {
+func (m *MockStore) PutProfile(ctx context.Context, rec *store.ProfileRecord, expectedUpdatedAt *time.Time, maxSubjectSigners int) (*store.ProfileRecord, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PutProfile", ctx, rec, expectedUpdatedAt)
+	ret := m.ctrl.Call(m, "PutProfile", ctx, rec, expectedUpdatedAt, maxSubjectSigners)
 	ret0, _ := ret[0].(*store.ProfileRecord)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // PutProfile indicates an expected call of PutProfile.
-func (mr *MockStoreMockRecorder) PutProfile(ctx, rec, expectedUpdatedAt any) *gomock.Call {
+func (mr *MockStoreMockRecorder) PutProfile(ctx, rec, expectedUpdatedAt, maxSubjectSigners any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutProfile", reflect.TypeOf((*MockStore)(nil).PutProfile), ctx, rec, expectedUpdatedAt)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutProfile", reflect.TypeOf((*MockStore)(nil).PutProfile), ctx, rec, expectedUpdatedAt, maxSubjectSigners)
 }
 
 // UpdateChannel mocks base method.

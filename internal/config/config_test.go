@@ -737,3 +737,21 @@ func TestLoad_profileTrustedPublishers(t *testing.T) {
 		t.Fatalf("non-DID publisher: err = %v", err)
 	}
 }
+
+func TestLoad_profileMaxSignersPerID(t *testing.T) {
+	t.Setenv("DP1_FEED_DATABASE_URL", "postgres://from-env/db")
+	t.Setenv("DP1_FEED_SIGNING_KEY_HEX", testSeedHex)
+
+	cfg, err := Load("")
+	if err != nil || cfg.Profiles.MaxSignersPerID != DefaultProfileMaxSigners {
+		t.Fatalf("default: %v %d", err, cfg.Profiles.MaxSignersPerID)
+	}
+	t.Setenv("DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID", " 4 ")
+	if cfg, err = Load(""); err != nil || cfg.Profiles.MaxSignersPerID != 4 {
+		t.Fatalf("env: %v %d", err, cfg.Profiles.MaxSignersPerID)
+	}
+	t.Setenv("DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID", "0")
+	if _, err := Load(""); err == nil {
+		t.Fatal("0 must be refused")
+	}
+}

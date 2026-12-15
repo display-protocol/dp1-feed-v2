@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -20,30 +21,63 @@ import (
 	"github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
-// profileStore is an in-memory store for the two profile methods; every other Store method panics
-// through the nil embedded interface, which is what a profile test touching them should do.
+// profileStore is an in-memory store for the profile methods; every other Store method panics through
+// the nil embedded interface, which is what a profile test touching them should do.
 type profileStore struct {
 	store.Store
-	rows map[string]store.ProfileRecord
-	gen  time.Time
-	puts int
+	rows   map[string]store.ProfileRecord // keyed id|signer
+	legacy map[string]store.ProfileRecord // keyed by subject DID
+	gen    time.Time
+	puts   int
 }
 
 func newProfileStore() *profileStore {
-	return &profileStore{rows: map[string]store.ProfileRecord{}, gen: time.Unix(1_700_000_000, 0)}
+	return &profileStore{rows: map[string]store.ProfileRecord{}, legacy: map[string]store.ProfileRecord{}, gen: time.Unix(1_700_000_000, 0)}
 }
 
-func (s *profileStore) GetProfile(_ context.Context, key string) (*store.ProfileRecord, error) {
-	rec, ok := s.rows[key]
+func rowKey(id, kid string) string { return id + "|" + kid }
+
+func (s *profileStore) GetLegacyProfile(_ context.Context, key string) (*store.ProfileRecord, error) {
+	rec, ok := s.legacy[key]
 	if !ok {
 		return nil, store.ErrNotFound
 	}
 	return &rec, nil
 }
 
-func (s *profileStore) PutProfile(_ context.Context, rec *store.ProfileRecord, expected *time.Time) (*store.ProfileRecord, error) {
+func (s *profileStore) GetProfile(_ context.Context, id, kid string) (*store.ProfileRecord, error) {
+	rec, ok := s.rows[rowKey(id, kid)]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return &rec, nil
+}
+
+// ListProfiles orders as the pg store does: publisher rows first, then earliest created, then kid.
+func (s *profileStore) ListProfiles(_ context.Context, id string) ([]store.ProfileRecord, error) {
+	var out []store.ProfileRecord
+	for _, r := range s.rows {
+		if r.ID == id {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if (a.Trust == store.ProfileTrustPublisher) != (b.Trust == store.ProfileTrustPublisher) {
+			return a.Trust == store.ProfileTrustPublisher
+		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		return a.SignerKid < b.SignerKid
+	})
+	return out, nil
+}
+
+func (s *profileStore) PutProfile(_ context.Context, rec *store.ProfileRecord, expected *time.Time, maxSubject int) (*store.ProfileRecord, error) {
 	s.puts++
-	cur, exists := s.rows[rec.SubjectKey]
+	k := rowKey(rec.ID, rec.SignerKid)
+	cur, exists := s.rows[k]
 	switch {
 	case expected == nil && exists:
 		return nil, store.ErrConcurrentModification
@@ -51,6 +85,17 @@ func (s *profileStore) PutProfile(_ context.Context, rec *store.ProfileRecord, e
 		return nil, store.ErrNotFound
 	case expected != nil && !cur.UpdatedAt.Equal(*expected):
 		return nil, store.ErrConcurrentModification
+	}
+	if expected == nil && rec.Trust == store.ProfileTrustSubject && maxSubject > 0 {
+		n := 0
+		for _, r := range s.rows {
+			if r.ID == rec.ID && r.Trust == store.ProfileTrustSubject {
+				n++
+			}
+		}
+		if n >= maxSubject {
+			return nil, store.ErrProfileSignerLimit
+		}
 	}
 	s.gen = s.gen.Add(time.Second)
 	out := *rec
@@ -60,7 +105,7 @@ func (s *profileStore) PutProfile(_ context.Context, rec *store.ProfileRecord, e
 	} else {
 		out.CreatedAt = s.gen
 	}
-	s.rows[rec.SubjectKey] = out
+	s.rows[k] = out
 	return &out, nil
 }
 
@@ -95,14 +140,18 @@ func newEthProfileSigner(t *testing.T) profileSigner {
 	return profileSigner{sign.NewEthereumSigner(priv, 1), did}
 }
 
-// signedProfile builds a profile about subject with the given updated and name, signed by each signer
-// under its role.
-func signedProfile(t *testing.T, subject, updated, name string, signers map[string]profileSigner) []byte {
+// signedProfile builds a profile of the person id (entity.key included only when key is not empty) with
+// the given updated and name, signed by each signer under its role.
+func signedProfile(t *testing.T, id, key, updated, name string, signers map[string]profileSigner) []byte {
 	t.Helper()
+	entity := map[string]any{"name": name, "id": id}
+	if key != "" {
+		entity["key"] = key
+	}
 	doc := map[string]any{
 		"profileVersion": profile.Version,
 		"updated":        updated,
-		"entity":         map[string]any{"name": name, "key": subject},
+		"entity":         entity,
 	}
 	unsigned, err := json.Marshal(doc)
 	if err != nil {
@@ -130,20 +179,25 @@ func profileExecutor(st store.Store, publishers ...string) executor.Executor {
 
 func ts(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
 
+const (
+	aliceID = "3b1f0a52-6f0e-4a56-9d3c-0d3d6d3a1c11"
+	bobID   = "f226a1d8-f838-40e8-bcd7-420a58766c6d"
+)
+
 func TestPutProfile_SelfSignedIsStoredVerbatim(t *testing.T) {
 	alice := newEd25519ProfileSigner(t)
 	st := newProfileStore()
 	e := profileExecutor(st)
 
-	raw := signedProfile(t, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice})
-	rec, created, err := e.PutProfile(context.Background(), alice.did, raw)
+	raw := signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice})
+	rec, created, err := e.PutProfile(context.Background(), strings.ToUpper(aliceID), raw) // any case of the id
 	if err != nil {
 		t.Fatalf("PutProfile: %v", err)
 	}
-	if !created || rec.Trust != store.ProfileTrustSubject || rec.SignerKid != alice.did || string(rec.Raw) != string(raw) {
-		t.Fatalf("got created=%v trust=%s signer=%s raw-equal=%v", created, rec.Trust, rec.SignerKid, string(rec.Raw) == string(raw))
+	if !created || rec.ID != aliceID || rec.Trust != store.ProfileTrustSubject || rec.SignerKid != alice.did || rec.SubjectKey != alice.did || string(rec.Raw) != string(raw) {
+		t.Fatalf("got %+v created=%v", rec, created)
 	}
-	got, err := e.GetProfile(context.Background(), " "+alice.did+" ")
+	got, err := e.GetProfile(context.Background(), " "+aliceID+" ", "")
 	if err != nil || string(got.Raw) != string(raw) {
 		t.Fatalf("GetProfile: %v", err)
 	}
@@ -153,11 +207,12 @@ func TestPutProfile_Refusals(t *testing.T) {
 	alice := newEd25519ProfileSigner(t)
 	bob := newEd25519ProfileSigner(t)
 	ff := newEd25519ProfileSigner(t)
+	byAlice := map[string]profileSigner{profile.RoleSubject: alice}
 
 	unverifiable := func() []byte {
 		// Alice's valid subject signature plus a signature Bob made over different bytes: one entry fails.
-		good := signedProfile(t, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice})
-		other := signedProfile(t, alice.did, ts(-time.Hour), "Not Alice", map[string]profileSigner{profile.RolePublisher: bob})
+		good := signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", byAlice)
+		other := signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Not Alice", map[string]profileSigner{profile.RolePublisher: bob})
 		var a, b map[string]json.RawMessage
 		_ = json.Unmarshal(good, &a)
 		_ = json.Unmarshal(other, &b)
@@ -171,26 +226,30 @@ func TestPutProfile_Refusals(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		key    string
+		id     string
 		raw    []byte
 		wantIs func(error) bool
 	}{
-		{"path key is not a DID", "alice", signedProfile(t, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
-			func(err error) bool { return errors.Is(err, executor.ErrInvalidProfileKey) }},
-		{"entity.key is another subject", bob.did, signedProfile(t, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
+		{"path id is not a UUID", "alice", signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", byAlice),
+			func(err error) bool { return errors.Is(err, executor.ErrInvalidProfileID) }},
+		{"path is a DID: legacy route is read-only", alice.did, signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", byAlice),
+			func(err error) bool { return errors.Is(err, executor.ErrProfileLegacyReadOnly) }},
+		{"entity.id is another person", bobID, signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", byAlice),
 			func(err error) bool { return errors.Is(err, executor.ErrProfileSubjectMismatch) }},
-		{"signed by a stranger", alice.did, signedProfile(t, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RolePublisher: bob}),
+		{"signed by a stranger", aliceID, signedProfile(t, aliceID, alice.did, ts(-time.Hour), "Alice", map[string]profileSigner{profile.RolePublisher: bob}),
 			executor.IsProfileForbiddenError},
-		{"updated too far in the future", alice.did, signedProfile(t, alice.did, ts(time.Hour), "Alice", map[string]profileSigner{profile.RoleSubject: alice}),
+		{"no key and not a trusted publisher", aliceID, signedProfile(t, aliceID, "", ts(-time.Hour), "Alice", map[string]profileSigner{profile.RolePublisher: bob}),
+			executor.IsProfileForbiddenError},
+		{"updated too far in the future", aliceID, signedProfile(t, aliceID, alice.did, ts(time.Hour), "Alice", byAlice),
 			executor.IsInvalidTimestampError},
-		{"one signature does not verify", alice.did, unverifiable(), executor.IsSignatureVerificationError},
-		{"schema invalid", alice.did, []byte(`{"profileVersion":"0.1.0","entity":{"name":"A","key":"` + alice.did + `"},"signatures":[]}`),
+		{"one signature does not verify", aliceID, unverifiable(), executor.IsSignatureVerificationError},
+		{"schema invalid", aliceID, []byte(`{"profileVersion":"0.2.0","entity":{"name":"A","id":"` + aliceID + `"},"signatures":[]}`),
 			executor.IsDP1ValidationError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			st := newProfileStore()
-			_, _, err := profileExecutor(st, ff.did).PutProfile(context.Background(), tt.key, tt.raw)
+			_, _, err := profileExecutor(st, ff.did).PutProfile(context.Background(), tt.id, tt.raw)
 			if err == nil || !tt.wantIs(err) {
 				t.Fatalf("err = %v", err)
 			}
@@ -201,7 +260,9 @@ func TestPutProfile_Refusals(t *testing.T) {
 	}
 }
 
-func TestPutProfile_ReplaceOrder(t *testing.T) {
+// Different signers of one id are different rows: neither overwrites the other, each is ordered by its
+// own "updated", and the default read prefers the trusted publisher whatever was stored first.
+func TestPutProfile_SignersAreSeparateRows(t *testing.T) {
 	alice := newEd25519ProfileSigner(t)
 	ff := newEd25519ProfileSigner(t)
 	ctx := context.Background()
@@ -211,43 +272,139 @@ func TestPutProfile_ReplaceOrder(t *testing.T) {
 	st := newProfileStore()
 	e := profileExecutor(st, ff.did)
 
-	first := signedProfile(t, alice.did, ts(-3*time.Hour), "Alice v1", byFF)
-	rec, created, err := e.PutProfile(ctx, alice.did, first)
-	if err != nil || !created || rec.Trust != store.ProfileTrustPublisher || rec.SignerKid != ff.did {
-		t.Fatalf("publisher-signed create: rec=%+v created=%v err=%v", rec, created, err)
+	// The subject writes first, then the publisher: both stored.
+	mine := signedProfile(t, aliceID, alice.did, ts(-3*time.Hour), "Alice (self)", byAlice)
+	if rec, created, err := e.PutProfile(ctx, aliceID, mine); err != nil || !created || rec.Trust != store.ProfileTrustSubject {
+		t.Fatalf("self create: %+v %v %v", rec, created, err)
+	}
+	first := signedProfile(t, aliceID, "", ts(-4*time.Hour), "Alice v1", byFF)
+	rec, created, err := e.PutProfile(ctx, aliceID, first)
+	if err != nil || !created || rec.Trust != store.ProfileTrustPublisher || rec.SignerKid != ff.did || rec.SubjectKey != "" {
+		t.Fatalf("publisher create (older than the subject's, still its own row): rec=%+v created=%v err=%v", rec, created, err)
+	}
+
+	// Default read: the publisher's, although the subject's was stored first.
+	if got, err := e.GetProfile(ctx, aliceID, ""); err != nil || string(got.Raw) != string(first) {
+		t.Fatalf("default read: %v", err)
+	}
+	if got, err := e.GetProfile(ctx, aliceID, alice.did); err != nil || string(got.Raw) != string(mine) {
+		t.Fatalf("?signer=alice: %v", err)
+	}
+	if _, err := e.GetProfile(ctx, aliceID, "did:key:nobody"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown signer: %v", err)
+	}
+	signers, err := e.ListProfileSigners(ctx, aliceID)
+	if err != nil || len(signers) != 2 || signers[0].Kid != ff.did || signers[0].Trust != store.ProfileTrustPublisher || signers[1].Kid != alice.did || signers[1].Updated == "" {
+		t.Fatalf("signers: %+v %v", signers, err)
 	}
 
 	// Re-sending the stored bytes is an idempotent no-op, not a stale write.
-	if _, created, err := e.PutProfile(ctx, alice.did, first); err != nil || created || st.puts != 1 {
+	puts := st.puts
+	if _, created, err := e.PutProfile(ctx, aliceID, first); err != nil || created || st.puts != puts {
 		t.Fatalf("identical re-PUT: created=%v puts=%d err=%v", created, st.puts, err)
 	}
 
-	// Older and equal "updated" are both refused (rollback / replay).
-	older := signedProfile(t, alice.did, ts(-4*time.Hour), "Alice v0", byFF)
-	if _, _, err := e.PutProfile(ctx, alice.did, older); !errors.Is(err, executor.ErrProfileStale) {
+	// Older and equal "updated" are refused per signer (rollback / replay).
+	older := signedProfile(t, aliceID, "", ts(-5*time.Hour), "Alice v0", byFF)
+	if _, _, err := e.PutProfile(ctx, aliceID, older); !errors.Is(err, executor.ErrProfileStale) {
 		t.Fatalf("older: %v", err)
 	}
 	var doc map[string]any
 	_ = json.Unmarshal(first, &doc)
-	sameUpdated := signedProfile(t, alice.did, doc["updated"].(string), "Alice v1b", byFF)
-	if _, _, err := e.PutProfile(ctx, alice.did, sameUpdated); !errors.Is(err, executor.ErrProfileStale) {
+	sameUpdated := signedProfile(t, aliceID, "", doc["updated"].(string), "Alice v1b", byFF)
+	if _, _, err := e.PutProfile(ctx, aliceID, sameUpdated); !errors.Is(err, executor.ErrProfileStale) {
 		t.Fatalf("equal updated: %v", err)
 	}
 
-	// The subject takes over with a newer profile...
-	mine := signedProfile(t, alice.did, ts(-2*time.Hour), "Alice (self)", byAlice)
-	rec, created, err = e.PutProfile(ctx, alice.did, mine)
-	if err != nil || created || rec.Trust != store.ProfileTrustSubject {
-		t.Fatalf("subject replace: rec=%+v created=%v err=%v", rec, created, err)
+	// The publisher replaces its own with a newer one; the subject's row is untouched. There is no
+	// "subject beats publisher" rule any more: the publisher is never refused for the subject's sake.
+	second := signedProfile(t, aliceID, "", ts(-time.Minute), "Alice v2", byFF)
+	if rec, created, err := e.PutProfile(ctx, aliceID, second); err != nil || created || rec.Trust != store.ProfileTrustPublisher {
+		t.Fatalf("publisher replace: rec=%+v created=%v err=%v", rec, created, err)
 	}
-	// ...after which the publisher cannot write, however new its profile.
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, ts(-time.Minute), "Alice v2", byFF)); !errors.Is(err, executor.ErrProfileSubjectSigned) {
-		t.Fatalf("publisher over subject: %v", err)
+	if got, _ := e.GetProfile(ctx, aliceID, alice.did); string(got.Raw) != string(mine) {
+		t.Fatalf("subject row was disturbed")
 	}
-	// A profile both signed counts as the subject's.
-	both := signedProfile(t, alice.did, ts(-time.Minute), "Alice v3", map[string]profileSigner{profile.RoleSubject: alice, profile.RolePublisher: ff})
-	if rec, _, err := e.PutProfile(ctx, alice.did, both); err != nil || rec.Trust != store.ProfileTrustSubject || rec.SignerKid != alice.did {
+	// A profile both signed is stored under the subject's key and counts as the subject's.
+	both := signedProfile(t, aliceID, alice.did, ts(-time.Second), "Alice v3", map[string]profileSigner{profile.RoleSubject: alice, profile.RolePublisher: ff})
+	if rec, _, err := e.PutProfile(ctx, aliceID, both); err != nil || rec.Trust != store.ProfileTrustSubject || rec.SignerKid != alice.did {
 		t.Fatalf("co-signed: rec=%+v err=%v", rec, err)
+	}
+}
+
+// With no trusted publisher stored the default read is the earliest-stored self-signed Profile.
+func TestGetProfile_DefaultIsEarliestSelfSigned(t *testing.T) {
+	ctx := context.Background()
+	st := newProfileStore()
+	e := profileExecutor(st)
+	first, second := newEd25519ProfileSigner(t), newEd25519ProfileSigner(t)
+	rawFirst := signedProfile(t, aliceID, first.did, ts(-time.Hour), "first", map[string]profileSigner{profile.RoleSubject: first})
+	rawSecond := signedProfile(t, aliceID, second.did, ts(-2*time.Hour), "second", map[string]profileSigner{profile.RoleSubject: second})
+	for _, raw := range [][]byte{rawFirst, rawSecond} {
+		if _, _, err := e.PutProfile(ctx, aliceID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := e.GetProfile(ctx, aliceID, ""); err != nil || string(got.Raw) != string(rawFirst) {
+		t.Fatalf("default read is not the earliest stored: %v", err)
+	}
+	if _, err := e.GetProfile(ctx, bobID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown id: %v", err)
+	}
+	if _, err := e.ListProfileSigners(ctx, bobID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("signers of unknown id: %v", err)
+	}
+}
+
+func TestPutProfile_SignerCap(t *testing.T) {
+	ctx := context.Background()
+	ff := newEd25519ProfileSigner(t)
+	st := newProfileStore()
+	e := executor.New(st, nil, false, nil, "", executor.WithProfileTrustedPublishers([]string{ff.did}), executor.WithProfileMaxSignersPerID(2))
+	var kept []byte
+	for i := range 2 {
+		s := newEd25519ProfileSigner(t)
+		raw := signedProfile(t, aliceID, s.did, ts(-time.Hour), "s", map[string]profileSigner{profile.RoleSubject: s})
+		if i == 0 {
+			kept = raw
+		}
+		if _, _, err := e.PutProfile(ctx, aliceID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	third := newEd25519ProfileSigner(t)
+	_, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, third.did, ts(-time.Hour), "s", map[string]profileSigner{profile.RoleSubject: third}))
+	if !errors.Is(err, executor.ErrProfileSignerLimit) || !executor.IsProfileConflictError(err) {
+		t.Fatalf("third self-signed signer: %v", err)
+	}
+	// The publisher is not crowded out, and a signer already stored can still replace its own row.
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, "", ts(-time.Hour), "p", map[string]profileSigner{profile.RolePublisher: ff})); err != nil {
+		t.Fatalf("publisher at the cap: %v", err)
+	}
+	var doc map[string]any
+	_ = json.Unmarshal(kept, &doc)
+	if _, _, err := e.PutProfile(ctx, aliceID, kept); err != nil {
+		t.Fatalf("identical re-PUT at the cap: %v", err)
+	}
+}
+
+func TestGetProfile_LegacyDIDAlias(t *testing.T) {
+	ctx := context.Background()
+	st := newProfileStore()
+	did := "did:pkh:eip155:1:0xabcdef0123456789abcdef0123456789abcdef01"
+	body := []byte(`{"profileVersion":"0.1.0","entity":{"key":"` + did + `"}}`)
+	st.legacy[did] = store.ProfileRecord{SubjectKey: did, Raw: body}
+	e := profileExecutor(st)
+
+	got, err := e.GetProfile(ctx, "did:pkh:eip155:1:0xABCDEF0123456789abcdef0123456789abcdef01", "")
+	if err != nil || string(got.Raw) != string(body) {
+		t.Fatalf("legacy read: %v", err)
+	}
+	if _, err := e.GetProfile(ctx, did, "did:key:x"); !errors.Is(err, executor.ErrProfileLegacyReadOnly) {
+		t.Fatalf("?signer on the DID route: %v", err)
+	}
+	if _, err := e.ListProfileSigners(ctx, did); !errors.Is(err, executor.ErrProfileLegacyReadOnly) {
+		t.Fatalf("signers on the DID route: %v", err)
 	}
 }
 
@@ -256,11 +413,11 @@ func TestPutProfile_ConcurrentWriteSurfaces(t *testing.T) {
 	st := newProfileStore()
 	e := profileExecutor(st)
 	byAlice := map[string]profileSigner{profile.RoleSubject: alice}
-	if _, _, err := e.PutProfile(context.Background(), alice.did, signedProfile(t, alice.did, ts(-2*time.Hour), "v1", byAlice)); err != nil {
+	if _, _, err := e.PutProfile(context.Background(), aliceID, signedProfile(t, aliceID, alice.did, ts(-2*time.Hour), "v1", byAlice)); err != nil {
 		t.Fatal(err)
 	}
 	racing := &racingStore{profileStore: st}
-	_, _, err := profileExecutor(racing).PutProfile(context.Background(), alice.did, signedProfile(t, alice.did, ts(-time.Hour), "v2", byAlice))
+	_, _, err := profileExecutor(racing).PutProfile(context.Background(), aliceID, signedProfile(t, aliceID, alice.did, ts(-time.Hour), "v2", byAlice))
 	if !errors.Is(err, store.ErrConcurrentModification) {
 		t.Fatalf("err = %v", err)
 	}
@@ -269,35 +426,37 @@ func TestPutProfile_ConcurrentWriteSurfaces(t *testing.T) {
 // racingStore moves the row's generation between the executor's read and its write.
 type racingStore struct{ *profileStore }
 
-func (s *racingStore) GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error) {
-	rec, err := s.profileStore.GetProfile(ctx, key)
+func (s *racingStore) GetProfile(ctx context.Context, id, kid string) (*store.ProfileRecord, error) {
+	rec, err := s.profileStore.GetProfile(ctx, id, kid)
 	if err == nil {
-		row := s.rows[key]
+		row := s.rows[rowKey(id, kid)]
 		row.UpdatedAt = row.UpdatedAt.Add(time.Microsecond)
-		s.rows[key] = row
+		s.rows[rowKey(id, kid)] = row
 	}
 	return rec, err
 }
 
-func TestPutProfile_DIDPKHAddressCaseIsOneRow(t *testing.T) {
+// One did:pkh address in two spellings is one signer: the row is keyed by the normalized kid, and ?signer=
+// finds it under either spelling.
+func TestPutProfile_DIDPKHSignerCaseIsOneRow(t *testing.T) {
 	eth := newEthProfileSigner(t) // did:pkh:eip155:1:0x<checksummed>
 	st := newProfileStore()
 	e := profileExecutor(st)
-	raw := signedProfile(t, eth.did, ts(-time.Hour), "Eth", map[string]profileSigner{profile.RoleSubject: eth})
+	raw := signedProfile(t, aliceID, eth.did, ts(-time.Hour), "Eth", map[string]profileSigner{profile.RoleSubject: eth})
 
 	lower := executor.NormalizeProfileKey(eth.did)
 	if lower == eth.did {
 		t.Skip("generated address has no upper-case hex digits")
 	}
-	rec, _, err := e.PutProfile(context.Background(), lower, raw)
+	rec, _, err := e.PutProfile(context.Background(), aliceID, raw)
 	if err != nil {
-		t.Fatalf("PutProfile under lower-case path: %v", err)
+		t.Fatalf("PutProfile: %v", err)
 	}
-	if rec.SubjectKey != lower {
-		t.Fatalf("subject key %q, want %q", rec.SubjectKey, lower)
+	if rec.SignerKid != lower || rec.SubjectKey != lower {
+		t.Fatalf("signer %q subject %q, want %q", rec.SignerKid, rec.SubjectKey, lower)
 	}
-	if _, err := e.GetProfile(context.Background(), eth.did); err != nil {
-		t.Fatalf("GetProfile under checksummed path: %v", err)
+	if _, err := e.GetProfile(context.Background(), aliceID, eth.did); err != nil {
+		t.Fatalf("?signer= checksummed: %v", err)
 	}
 }
 
@@ -334,23 +493,23 @@ func TestPutProfile_ReplaceOrderPastNanoseconds(t *testing.T) {
 	e := profileExecutor(st)
 
 	base := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000000000")
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"1Z", "v1", byAlice)); err != nil {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, base+"1Z", "v1", byAlice)); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// Same value with a trailing zero: equal, so stale.
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"10Z", "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, base+"10Z", "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
 		t.Fatalf("equal past ns: %v", err)
 	}
 	// Nine digits only (sub-ns part zero) is older than ...1.
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"Z", "v0", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, base+"Z", "v0", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
 		t.Fatalf("older past ns: %v", err)
 	}
 	// Strictly newer past the ninth digit replaces.
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"2Z", "v2", byAlice)); err != nil {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, base+"2Z", "v2", byAlice)); err != nil {
 		t.Fatalf("newer past ns: %v", err)
 	}
 	// And a longer run that is numerically larger ("...21" > "...2").
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, base+"21Z", "v3", byAlice)); err != nil {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, base+"21Z", "v3", byAlice)); err != nil {
 		t.Fatalf("longer newer past ns: %v", err)
 	}
 	if st.puts != 3 {
@@ -371,15 +530,15 @@ func TestPutProfile_ReplaceOrderLongFractionIsLinear(t *testing.T) {
 
 	base := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000000000")
 	long := base + strings.Repeat("0", 65535) + "1Z"
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, long, "v1", byAlice)); err != nil {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, long, "v1", byAlice)); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 	// Equal at the nanosecond; past it, ".1" beats ".000…01", so this replaces.
-	newer := signedProfile(t, alice.did, base+"1Z", "v2", byAlice)
+	newer := signedProfile(t, aliceID, alice.did, base+"1Z", "v2", byAlice)
 
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	if _, _, err := e.PutProfile(ctx, alice.did, newer); err != nil {
+	if _, _, err := e.PutProfile(ctx, aliceID, newer); err != nil {
 		t.Fatalf("newer: %v", err)
 	}
 	runtime.ReadMemStats(&after)
@@ -387,10 +546,37 @@ func TestPutProfile_ReplaceOrderLongFractionIsLinear(t *testing.T) {
 		t.Fatalf("replace allocated %d bytes, want well under 64 MiB", got)
 	}
 	// And the long run is older than the short one, so it cannot come back.
-	if _, _, err := e.PutProfile(ctx, alice.did, signedProfile(t, alice.did, long, "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
+	if _, _, err := e.PutProfile(ctx, aliceID, signedProfile(t, aliceID, alice.did, long, "v1b", byAlice)); !errors.Is(err, executor.ErrProfileStale) {
 		t.Fatalf("older long run: %v", err)
 	}
 	if st.puts != 2 {
 		t.Fatalf("puts = %d, want 2", st.puts)
+	}
+}
+
+// A case-variant duplicate member must not move the key the self-signed check uses: the canonical,
+// schema-validated entity.key names Victim, so a signature by Mallory (whose key sits in a decoy "Entity"
+// member) is a stranger's, not the subject's.
+func TestPutProfile_DecoyEntityMemberCannotForgeSelfSigned(t *testing.T) {
+	victim := newEd25519ProfileSigner(t)
+	mallory := newEd25519ProfileSigner(t)
+	doc := map[string]any{
+		"profileVersion": profile.Version,
+		"updated":        ts(-time.Hour),
+		"entity":         map[string]any{"name": "V", "id": aliceID, "key": victim.did},
+		"Entity":         map[string]any{"key": mallory.did},
+	}
+	unsigned, _ := json.Marshal(doc)
+	sig, err := sign.SignMulti(unsigned, mallory.signer, profile.RoleSubject, "2026-12-10T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc["signatures"] = []playlist.Signature{sig}
+	raw, _ := json.Marshal(doc)
+
+	st := newProfileStore()
+	_, _, err = profileExecutor(st).PutProfile(context.Background(), aliceID, raw)
+	if err == nil || !executor.IsProfileForbiddenError(err) || st.puts != 0 {
+		t.Fatalf("err = %v, puts = %d", err, st.puts)
 	}
 }

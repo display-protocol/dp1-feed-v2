@@ -31,8 +31,9 @@ list with a `200` that looks correct. Rows already stored in `playlist_groups` /
 stay in the database for storage only: the application never reads or writes them, though deleting a
 playlist still cascades its membership rows out of `playlist_group_members` (see `docs/architecture.md`).
 
-**Profiles are keyed by DID, not id/slug:** `/api/v1/profiles/{key}`, where `{key}` is the subject's
-DID (a Profile has no id or slug). See *Profiles* below.
+**Profiles are keyed by the person's `entity.id`** (a UUID, never a slug): `/api/v1/profiles/{id}`, one
+stored Profile per (id, signer). `GET /api/v1/profiles/{did}` remains as a read-only alias for the
+Profiles published before ids. See *Profiles* below.
 
 Path parameter name in OpenAPI for collections is `id` (UUID or slug), not two separate path params.
 **Feed-wide resolution rule:** a value that parses as a UUID is an id and is looked up by id only;
@@ -348,56 +349,82 @@ the remainder is discarded, never buffered — at most 256 KiB of it is read, or
 
 ## Profiles
 
-A **DP-1 Profile** (core v1.2.0 `profile.md`, display-protocol/dp1#68) is a signed, updatable
-description of one person or organization: `{profileVersion, updated, entity, signatures}`, where
-`entity.key` is the subject's DID. A document names someone inline and may add `ref` pointing at their
-profile. This feed hosts profiles so `ref` has a stable, updatable URL:
+A **DP-1 Profile** (core `profile.md`, display-protocol/dp1#68; identity design 2026-12-15) is a signed,
+updatable description of one named person — an individual, a group or an organization:
+`{profileVersion, updated, entity, signatures}`, where `entity.id` is the person's identity (a UUID) and
+`entity.key`, when present, is the key the subject signs with. A document names someone inline and may
+add `ref` pointing at their profile. This feed hosts profiles so `ref` has a stable, updatable URL:
 
 ```text
-{public_base_url}/api/v1/profiles/{entity.key}
+{public_base_url}/api/v1/profiles/{entity.id}[?signer=<kid>]
 ```
 
-That URL is stable per key for the life of the deployment; it is what ff-profile-publisher and ff-app
-put in `Entity.ref`.
+That URL is stable per id for the life of the deployment. The slug is a label of the host's own page,
+not an identity, and the feed does not index it.
 
-**Routes.** `GET /api/v1/profiles/{key}` and `PUT /api/v1/profiles/{key}` only. No POST (the key in the
-path is the identity), no DELETE (withdrawal is undefined in `profile.md` §1.2), no list, no filters.
-Not behind `extensions.enabled`: the Profile is core DP-1.
+**Routes.**
 
-**Key form.** `{key}` is compared as `profile.md` §4.3 compares DIDs (`profile.SameDID` in dp1-go): as
-written, except that the address of a `did:pkh:eip155` DID is case-insensitive. The feed stores the
-address lower-cased (`executor.NormalizeProfileKey`), so a checksummed and a lower-case path reach one
-row. The chain id stays part of the key.
+- `PUT /api/v1/profiles/{id}` — store a signer's Profile of `id`.
+- `GET /api/v1/profiles/{id}` — the default winner (below); `GET …/{id}?signer=<kid>` — that signer's.
+- `GET /api/v1/profiles/{id}/signers` — `[{kid, trust, updated}]`, default winner first.
+- `GET /api/v1/profiles/{did}` — **legacy alias**, read-only: the Profiles published before ids, served
+  byte for byte from the old per-DID table (migration 000010), which nothing writes any more.
+
+No POST (the id in the path is the identity), no DELETE (withdrawal is undefined in `profile.md` §1.2), no
+list of ids, no filters. Not behind `extensions.enabled`: the Profile is core DP-1.
+
+**Id form.** `{id}` must be a UUID and is compared lower-cased (`profile.NormalizeID` in dp1-go); nothing
+else (no `urn:uuid:`, no braces, no slug). A path starting `did:` is the legacy alias on GET and `400` on
+PUT or `/signers`. A `signer` kid is matched in the feed's key form (`executor.NormalizeProfileKey`: the
+address of a `did:pkh:eip155` DID lower-cased, everything else as written).
 
 **What is accepted (PUT).** The body is the bare profile: no `{document, authorization}` envelope and no
-signed intent. `executor.PutProfile` runs dp1-go `profile.Accept` with the path key as the referring
-entry — exactly the rule a consumer applies — then adds the host's own rules:
+signed intent. `executor.PutProfile` runs dp1-go `profile.Accept` with the entry `{id: path id, key:
+the profile's own entity.key}` — the feed has no referring document, so "the key declared" is the key the
+Profile declares for itself — then adds the host's own rules:
 
-1. schema-valid; at least one signature verifies; `entity.key` equals the path key;
-2. a verifying signer is the **subject** (`kid` = `entity.key`) or a **publisher on this feed's
-   allowlist** (`profiles.trusted_publishers`, env `DP1_FEED_PROFILE_TRUSTED_PUBLISHERS`). Trust goes
+1. schema-valid; at least one signature verifies; `entity.id` equals the path id;
+2. a verifying signer is the Profile's own `entity.key` (**self-signed**; `kid` = `entity.key`) or a
+   **publisher on this feed's allowlist** (`profiles.trusted_publishers`, env
+   `DP1_FEED_PROFILE_TRUSTED_PUBLISHERS`; a publisher-signed Profile needs no `entity.key`). Trust goes
    by `kid`; the declared `role` is outside the signed bytes and is not consulted;
 3. `updated` no more than five minutes ahead of server time;
 4. **every** signature verifies — stricter than §5.1, which lets a consumer ignore one it cannot
    verify, and consistent with how this feed treats playlists and channels;
-5. against the stored profile: identical bytes → `200`, nothing written; a publisher-signed profile
-   never replaces a subject-signed one (`409`); otherwise `updated` must be **strictly newer** (`409`).
+5. against the row stored for the same (id, signer): identical bytes → `200`, nothing written;
+   otherwise `updated` must be **strictly newer** (`409`, `ErrProfileStale`). Other signers' rows are
+   never read or changed: a publisher-signed Profile and a self-signed one of one id coexist, and neither
+   can lock out the other (there is no "subject beats publisher" rule any more);
+6. a new self-signed signer must not take the id past `profiles.max_signers_per_id` (default 16, env
+   `DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID`) → `409` (`ErrProfileSignerLimit`). Publisher-signed rows are not
+   counted, so squatters cannot crowd the publisher out; a stored signer can always replace its own row.
 
-Why an allowlist: signing is permissionless, so without one any key could sign a profile with someone
-else's `entity.key` and a newer `updated`, overwrite the profile a publisher keeps here, and make every
-consumer fall back to the inline entity. A subject may always write its own profile; once it does, a
-publisher can no longer replace it. Why no signed intent: a profile's `updated` is inside its signed
-bytes, so monotonic `updated` already blocks rollback and replay, which is all the playlist/channel
-intent exists for.
+Why an allowlist: signing is permissionless, so without one any key could sign a profile for someone
+else's `id` with a newer `updated`, overwrite the profile a publisher keeps here, and make every consumer
+fall back to the inline entity. Why a cap: for the same reason any key may add a self-signed row to any id;
+the cap bounds what that fills (design §11). The link between an `id` and its key is the claimant's own
+statement (design decision 3, risk accepted): another key can publish a Profile for the same `id`, and the
+two are told apart by signer. Why no signed intent: a profile's `updated` is inside its signed bytes, so
+monotonic `updated` already blocks rollback and replay, which is all the playlist/channel intent exists for.
+
+**Which signer a bare GET returns.** The feed holds no declared key to compare with, so this is only a
+default for readers that do nothing else: (1) the trusted-publisher Profile, if one is stored; else (2) the
+earliest-stored self-signed one. It prefers the operator's publisher on purpose: the feed cannot tell the
+real subject from someone who signed first with another key. The normative choice is the consumer's
+(`profile.md` §4.3); a consumer with a declared key asks `?signer=<declared key>`. "Trusted publisher" is
+the trust recorded when the row was written, so a row stored under a publisher later removed from the
+allowlist stays preferred until replaced.
 
 **What is served (GET).** The stored bytes, verbatim (the column is `BYTEA`, not `jsonb`), under a strong
 `ETag` with `If-None-Match` → `304`. The feed **never co-signs a profile**: a `feed` signature would make
 any consumer that lists the feed's key as a trusted publisher accept every profile hosted here. Hosting
 confers no trust — each consumer still applies §4.2 itself, with its own publisher list.
 
-**Stored state.** One row per subject (`profiles`, migration 000010): the accepted bytes, whether the
-subject or a publisher made it acceptable, and that signer's kid. A row stored under a publisher that is
-later removed from the allowlist stays served until replaced.
+**Stored state.** One row per (id, signer) in `profiles_by_id` (migration 000011): the accepted bytes,
+whether the signer's own key or a publisher made it acceptable, the signer's kid, and the Profile's
+`entity.key` when it has one. Migration 000011 copies each row of the old `profiles` table into it by the
+body's `entity.id`; a row whose body has no UUID `entity.id` is not copied and stays reachable by the
+legacy alias only. The old table is kept and never modified, and no row is deleted.
 
 **Not here:** `did:web` and Tezos signers (dp1-go verifies `ed25519` `did:key` and `eip191`
 `did:pkh:eip155` only, so a profile signed only by another method is refused), revocation, linking keys,
@@ -550,7 +577,7 @@ reference is stored from its own signed bytes, so its visibility applies from th
 
 - **POST** — create (open); body must carry an owner-role signature from one of its owners (see Authentication).
 - **GET** — fetch one or list.
-- **PUT** — on profiles, create-or-replace keyed by DID (see Profiles). On playlists and channels, full replacement of the document body; owner-bound; a playlist's declared owners may be added but never removed, while a channel's single owner cannot change (see Authentication).
+- **PUT** — on profiles, create-or-replace keyed by (id, signer) (see Profiles). On playlists and channels, full replacement of the document body; owner-bound; a playlist's declared owners may be added but never removed, while a channel's single owner cannot change (see Authentication).
 - **DELETE** — remove resource (membership tables follow DB CASCADE rules); body is a route-specific signed delete-intent.
 - **PATCH** — not supported. A partial update is merged server-side, so no client signature can cover the result; edit by submitting a fully re-signed **PUT**.
 
@@ -586,10 +613,10 @@ Mapping is implemented in `internal/httpserver/errors.go`. Common cases:
 | **400** | `invalid_id` | User-provided `id` is not a valid UUID (`IsInvalidIDError`). |
 | **400** | `bad_request` | Malformed delete-intent, or its `action`/`target` disagree with the stored resource (`IsDeleteRequestError`); or a document with no declared owners carries more than one owner-role signature (`IsInvalidSubmissionError`). |
 | **401** | `unauthorized` | Missing authentication — a mutating request whose body carries no signatures (`IsSignaturesRequiredError`; also enforced by `RequireSignatures`). |
-| **400** | `bad_request` | Profile: the path key is not a DID, the profile's `entity.key` is not the path key, or dp1-go `profile.Accept` refused it for a reason the feed does not name (`IsProfileBadRequestError`). |
+| **400** | `bad_request` | Profile: the path id is not a UUID, a write or `?signer=` targets the read-only DID alias, the profile's `entity.id` is not the path id, or dp1-go `profile.Accept` refused it for a reason the feed does not name (`IsProfileBadRequestError`). |
 | **400** | `invalid_timestamp` | Profile: `updated` is more than five minutes ahead of server time, or is not an RFC 3339 time dp1-go can parse (it refuses lower-case `t`/`z`, which the schema admits). |
-| **403** | `forbidden` | Profile: the signatures verify but none is by the subject or an allowlisted publisher. |
-| **409** | `conflict` | Profile: `updated` is not newer than the stored profile's, or a publisher-signed profile would replace a subject-signed one. |
+| **403** | `forbidden` | Profile: the signatures verify but none is by the profile's own `entity.key` or an allowlisted publisher. |
+| **409** | `conflict` | Profile: `updated` is not newer than the same signer's stored profile, or the id already holds the maximum number of self-signed signers. |
 | **403** | `forbidden` | Signature is valid but the signer is not an owner acting in the owner role, a PUT tried to remove a stored owner, or it added an owner whose key did not sign the document in the owner role (`IsForbiddenError`). |
 | **404** | `not_found` | Unknown id/slug or missing row. |
 | **404** | `not_found` | The target was **deleted** between authorization and the write. Deliberately not a `409`: the id is tombstoned, so "re-read and retry" could never succeed, whereas `404` is both accurate and terminal. A resource deleted *and re-created* in that window is a `409` instead, because the row exists and a retry can succeed. |
@@ -611,7 +638,7 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 
 - **200** — OK (GET, PUT).
 - **304** — Not Modified (single-resource GET only, when `If-None-Match` matches the current `ETag`; empty body).
-- **201** — Created (POST for new playlists and channels as specified per path in OpenAPI; `PUT /api/v1/profiles/{key}` when no profile was stored for the key).
+- **201** — Created (POST for new playlists and channels as specified per path in OpenAPI; `PUT /api/v1/profiles/{id}` when no profile was stored for that id and signer).
 
 ---
 
@@ -620,7 +647,7 @@ Clients should branch on **`error`** (stable) and treat **`message`** as diagnos
 - The API does **not** define **`Idempotency-Key`** or similar headers.
 - **GET** and **DELETE** are safe to retry with usual caveats (delete twice may 404; a retried delete-intent must still fall within the freshness window).
 - **POST** creates a new resource; retries may create duplicates unless the client deduplicates.
-- **PUT** on a profile is ordered by the profile's own `updated`, not by arrival: re-sending the stored profile is a `200` no-op, an older or equal `updated` is a `409`. `updated` is compared at full written precision: digits past the ninth fractional digit still order two versions.
+- **PUT** on a profile is ordered per signer by the profile's own `updated`, not by arrival: re-sending the stored profile is a `200` no-op, an older or equal `updated` is a `409`. `updated` is compared at full written precision: digits past the ninth fractional digit still order two versions.
 - **PUT** on a playlist or channel is last-write-wins; retries should send the same body if the intent is to repeat the same mutation. Repeating a `PUT` whose document is already stored changes nothing and emits nothing (see "Channel notifications" → *A `PUT` that changes nothing is not a write*), so a retried or scheduled re-submission is safe.
 
 Document any future idempotency strategy in OpenAPI and here before implementing.

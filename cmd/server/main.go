@@ -97,6 +97,7 @@ func main() {
 		executor.WithMaxPlaylistReferences(cfg.Playlist.MaxPlaylistReferences),
 		executor.WithMaxResolvedBytes(cfg.Playlist.MaxResolvedBytes),
 		executor.WithProfileTrustedPublishers(cfg.Profiles.TrustedPublishers),
+		executor.WithProfileMaxSignersPerID(cfg.Profiles.MaxSignersPerID),
 	}
 	if len(cfg.Notifications.Clients) > 0 {
 		privateKey, err := notification.ParseP256PrivateKeyHex(cfg.Notifications.PrivateKeyHex)

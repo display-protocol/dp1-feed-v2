@@ -29,6 +29,10 @@ var ErrNotFound = errors.New("not found")
 // Surfaces as HTTP 409; the client should re-read and retry.
 var ErrConcurrentModification = errors.New("document was modified concurrently")
 
+// ErrProfileSignerLimit is returned by PutProfile when an id already holds the configured maximum of
+// self-signed (subject-trust) rows. Surfaces as HTTP 409.
+var ErrProfileSignerLimit = errors.New("profile id already has the maximum number of stored signers")
+
 // ErrDocumentDeleted is returned when a create names an id this feed has already deleted.
 //
 // Create is intentionally open — a feed must be able to mirror a document it does not own — so the only
@@ -120,7 +124,7 @@ type ChannelRecord struct {
 }
 
 // ProfileTrust is why a stored profile was accepted (DP-1 core profile.md §4.3). It is the column the
-// replace order reads: a publisher-signed profile never replaces a subject-signed one.
+// default read reads: with several signers for one id, a publisher-signed row is preferred.
 type ProfileTrust string
 
 const (
@@ -136,7 +140,11 @@ const (
 // it is served byte-for-byte and never co-signed by the feed: a feed signature on a profile would make a
 // consumer that trusts the feed's key accept every profile stored here (profile.md §4.3 goes by kid).
 type ProfileRecord struct {
-	// SubjectKey is the profile's entity.key in the feed's normal form (executor.NormalizeProfileKey).
+	// ID is the profile's entity.id lower-cased (profile.NormalizeID): the row is (ID, SignerKid).
+	// Empty on a record read from the legacy table (GetLegacyProfile).
+	ID string
+	// SubjectKey is the profile's entity.key in the feed's normal form (executor.NormalizeProfileKey);
+	// empty when the profile declares none. Informational on the id routes, the key of the legacy table.
 	SubjectKey string
 	Trust      ProfileTrust
 	// SignerKid is the kid whose signature made the profile acceptable: the subject's when it signed.
@@ -296,14 +304,25 @@ type Store interface {
 	// DeleteChannel removes a channel row, conditional on expectedUpdatedAt (see UpdatePlaylist).
 	DeleteChannel(ctx context.Context, idOrSlug string, expectedUpdatedAt time.Time) error
 
-	// GetProfile loads the profile stored for subjectKey (already normalized), or ErrNotFound.
-	GetProfile(ctx context.Context, subjectKey string) (*ProfileRecord, error)
-	// PutProfile writes rec (SubjectKey, Trust, SignerKid, Raw) for rec.SubjectKey and returns the stored
-	// row. With expectedUpdatedAt nil it inserts and refuses with ErrConcurrentModification when a row
-	// already exists; otherwise it updates the row only if its updated_at still equals
+	// GetLegacyProfile loads the profile the read-only table of migration 000010 holds for subjectKey
+	// (a normalized DID), or ErrNotFound. Nothing writes that table any more.
+	GetLegacyProfile(ctx context.Context, subjectKey string) (*ProfileRecord, error)
+	// GetProfile loads the profile stored for (id, signerKid), both already normalized, or ErrNotFound.
+	GetProfile(ctx context.Context, id, signerKid string) (*ProfileRecord, error)
+	// ListProfiles returns every row stored for id, ordered as the default read prefers them:
+	// publisher-trust rows first, then earliest created, then by kid. Empty when there is none.
+	ListProfiles(ctx context.Context, id string) ([]ProfileRecord, error)
+	// PutProfile writes rec (ID, SubjectKey, Trust, SignerKid, Raw) at (rec.ID, rec.SignerKid) and returns
+	// the stored row. With expectedUpdatedAt nil it inserts and refuses with ErrConcurrentModification when
+	// the row already exists; otherwise it updates the row only if its updated_at still equals
 	// *expectedUpdatedAt (ErrConcurrentModification when it moved, ErrNotFound when the row is gone).
 	// Either way the decision the executor made on the row it read is bound to that exact generation.
-	PutProfile(ctx context.Context, rec *ProfileRecord, expectedUpdatedAt *time.Time) (*ProfileRecord, error)
+	//
+	// An insert of a subject-trust row is refused with ErrProfileSignerLimit when id already holds
+	// maxSubjectSigners subject-trust rows (0 or less: no limit); the count and the insert are serialized
+	// per id. Publisher-trust rows are never counted or refused: the operator's allowlist bounds them, and
+	// a squatter must not be able to fill the cap against the publisher.
+	PutProfile(ctx context.Context, rec *ProfileRecord, expectedUpdatedAt *time.Time, maxSubjectSigners int) (*ProfileRecord, error)
 }
 
 // TestProvider supplies a [Store] for integration contract tests and manages per-test cleanup.

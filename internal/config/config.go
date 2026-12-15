@@ -37,7 +37,7 @@ type Config struct {
 	Profiles      ProfilesConfig     `yaml:"profiles"`
 }
 
-// ProfilesConfig controls hosting of signed DP-1 Profiles (PUT/GET /api/v1/profiles/{key}).
+// ProfilesConfig controls hosting of signed DP-1 Profiles (PUT/GET /api/v1/profiles/{id}).
 type ProfilesConfig struct {
 	// TrustedPublishers are the signer DIDs (kids) whose signature lets the feed store a profile on a
 	// subject's behalf (profile.md §4.3 "publisher"). A subject may always store its own profile; nobody
@@ -47,7 +47,14 @@ type ProfilesConfig struct {
 	// It exists because signing is permissionless, so without it any key could overwrite the profile a
 	// publisher keeps here for someone. Env: DP1_FEED_PROFILE_TRUSTED_PUBLISHERS (comma-separated).
 	TrustedPublishers []string `yaml:"trusted_publishers"`
+	// MaxSignersPerID caps the self-signed signers stored per profile id (design 2026-12-15 §11:
+	// signing is permissionless, so any key can add a row to any id). Publisher-signed rows are not
+	// counted. 0 means DefaultProfileMaxSigners. Env: DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID.
+	MaxSignersPerID int `yaml:"max_signers_per_id"`
 }
+
+// DefaultProfileMaxSigners is the per-id self-signed signer cap when none is configured.
+const DefaultProfileMaxSigners = 16
 
 // NotificationConfig controls outbound channel lifecycle delivery.
 type NotificationConfig struct {
@@ -214,6 +221,7 @@ func Load(configPath string) (*Config, error) {
 // defaultConfig is the baseline before YAML and env; local-dev friendly defaults.
 func defaultConfig() *Config {
 	return &Config{
+		Profiles: ProfilesConfig{MaxSignersPerID: DefaultProfileMaxSigners},
 		Server: ServerConfig{
 			Host:                 "0.0.0.0",
 			Port:                 8787,
@@ -337,6 +345,13 @@ func applyEnv(cfg *Config) error {
 			}
 		}
 		cfg.Profiles.TrustedPublishers = kids
+	}
+	if v := os.Getenv(envPrefix + "PROFILE_MAX_SIGNERS_PER_ID"); v != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n < 1 {
+			return fmt.Errorf("DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID must be a positive integer, got %q", v)
+		}
+		cfg.Profiles.MaxSignersPerID = n
 	}
 	if v := os.Getenv(envPrefix + "WEBHOOK_PRIVATE_KEY_HEX"); v != "" {
 		cfg.Notifications.PrivateKeyHex = v

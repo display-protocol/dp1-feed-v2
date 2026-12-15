@@ -72,9 +72,9 @@ Client → HTTP → dp1-feed-v2 → PostgreSQL
 - **Playlist visibility:** directories (the unfiltered and curator-filtered playlist lists, the unscoped item list, the item reverse lookup) and slug resolution apply one predicate over the stored `body`, `listedPlaylistSQL` in `internal/store/pg/store.go`: listed only when `visibility` is absent or exactly `public`. No column or index backs it and no write path maintains it, so a replace changes the listing in the same commit. Lookups by UUID and container membership reads do not apply it. See `docs/api_design.md`, Playlist visibility.
 - **Timekeeping:** `updated_at` maintained with database triggers where applicable.
 
-Core tables (conceptually): `playlists`, `channels`, `channel_members`, indexed playlist items, and `profiles`—see migrations for the authoritative schema.
+Core tables (conceptually): `playlists`, `channels`, `channel_members`, indexed playlist items, `profiles` (legacy, read-only) and `profiles_by_id`—see migrations for the authoritative schema.
 
-- **Profiles** (`profiles`, 000010): one row per subject DID (normalized by `executor.NormalizeProfileKey`), the body as **`BYTEA`** rather than `jsonb` — nothing reads into a profile, and storing the received bytes keeps GET byte-identical to what the signer produced. The feed never co-signs a profile. Writes are conditional on `updated_at` like the document tables; the version order itself (strictly newer `updated`, subject over publisher) is the executor's (`internal/executor/profile.go`), checked against the profile's `updated` read from the stored bytes, not from a column. No tombstones, no DELETE.
+- **Profiles** (`profiles_by_id`, 000011; `profiles`, 000010, is the legacy read-only table): one row per (`entity.id` lower-cased, signer kid), so signers never overwrite each other. The body is **`BYTEA`** rather than `jsonb` — nothing reads into a profile, and storing the received bytes keeps GET byte-identical to what the signer produced. The feed never co-signs a profile. Writes are conditional on `updated_at` like the document tables; the version order itself (strictly newer `updated` per signer) is the executor's (`internal/executor/profile.go`), checked against the profile's `updated` read from the stored bytes, not from a column. The self-signed signers per id are capped (`profiles.max_signers_per_id`; the count and insert are serialized per id by an advisory lock). Migration 000011 backfills from `profiles` by each body's `entity.id`; the old table is never modified and still serves `GET /api/v1/profiles/{did}`. No tombstones, no DELETE.
 
 ### Retired playlist-group tables (storage only)
 
@@ -117,7 +117,7 @@ GET /api/v1/playlists/:id
 
 Ownership is derived from each document itself — its declared `curators`/`publisher` keys when present, else the signers carrying the owner role (`curator` for playlists, `publisher` for channels) — and an authorizing signature must come from an owner key *and* carry that role. The rules live in `internal/executor/ownership.go`. There is no global key allowlist for playlists and channels: since anyone can create (and thereby own) a resource, production may front the service with a gateway or reverse proxy to restrict who may create. See `docs/api_design.md` for the full authorization posture.
 
-Profiles (`PUT /api/v1/profiles/{key}`) are authorized differently, by `kid` against the profile's own subject: the subject's key may always write its profile, and a publisher only when its DID is in `profiles.trusted_publishers` — the one operator-configured signer allowlist in the feed. Rules in `internal/executor/profile.go`, built on dp1-go `profile.Accept`; see `docs/api_design.md` → Profiles.
+Profiles (`PUT /api/v1/profiles/{id}`) are authorized differently, by `kid` against the profile's own `entity.key`: a Profile signed by that key may always be written, and a publisher only when its DID is in `profiles.trusted_publishers` — the one operator-configured signer allowlist in the feed. Rules in `internal/executor/profile.go`, built on dp1-go `profile.Accept`; see `docs/api_design.md` → Profiles.
 
 ---
 

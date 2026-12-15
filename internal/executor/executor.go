@@ -81,13 +81,19 @@ type Executor interface {
 	// DeleteChannel verifies the signed delete-intent against the stored publisher, then removes the channel row (membership CASCADE).
 	DeleteChannel(ctx context.Context, idOrSlug string, req *models.SignedDeleteRequest) error
 
-	// GetProfile returns the signed DP-1 Profile stored for the DID key (normalized; see
-	// NormalizeProfileKey), or store.ErrNotFound.
-	GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error)
-	// PutProfile stores raw, a signed DP-1 Profile, as the profile of the DID key: signed by that key or
-	// an allowlisted publisher, and newer than the stored one (see profile.go). created reports an insert.
-	// The feed does not co-sign profiles; raw is stored and served verbatim.
-	PutProfile(ctx context.Context, key string, raw []byte) (rec *store.ProfileRecord, created bool, err error)
+	// GetProfile returns a signed DP-1 Profile. key is the path segment: a UUID id (any case) or, on the
+	// read-only legacy alias, a DID. For an id, signer "" selects the default winner (the stored
+	// trusted-publisher Profile, else the earliest-stored self-signed one) and a kid selects that signer's;
+	// signer is refused with a DID. store.ErrNotFound when nothing matches. See profile.go.
+	GetProfile(ctx context.Context, key, signer string) (*store.ProfileRecord, error)
+	// ListProfileSigners returns one entry per stored signer of the id, default winner first, or
+	// store.ErrNotFound when the id has no Profile.
+	ListProfileSigners(ctx context.Context, id string) ([]ProfileSigner, error)
+	// PutProfile stores raw, a signed DP-1 Profile, as the Profile of the id under the signer that made it
+	// acceptable (its own entity.key, or an allowlisted publisher), and newer than that signer's stored
+	// one (see profile.go). created reports an insert. The feed does not co-sign profiles; raw is stored
+	// and served verbatim.
+	PutProfile(ctx context.Context, id string, raw []byte) (rec *store.ProfileRecord, created bool, err error)
 
 	// APIInfo returns deployment metadata for GET /api/v1.
 	APIInfo(version string) map[string]any
@@ -107,6 +113,8 @@ type impl struct {
 	// profilePublishers are the publisher kids whose signature lets a profile be stored on a subject's
 	// behalf (WithProfileTrustedPublishers; see profile.go).
 	profilePublishers []string
+	// profileMaxSigners caps the self-signed signers stored per id (WithProfileMaxSignersPerID).
+	profileMaxSigners int
 }
 
 // Option configures optional executor side-effect boundaries.
@@ -164,6 +172,7 @@ func New(st store.Store, dp dp1svc.ValidatorSigner, extensionsEnabled bool, fetc
 		intentSkew:        defaultIntentSkew,
 		maxRefs:           defaultMaxRefs,
 		maxResolvedBytes:  defaultMaxResolvedBytes,
+		profileMaxSigners: defaultProfileMaxSigners,
 	}
 	for _, option := range options {
 		option(e)
@@ -794,7 +803,7 @@ func (e *impl) APIInfo(version string) map[string]any {
 			"playlists":     "/api/v1/playlists",
 			"channels":      "/api/v1/channels",
 			"playlistItems": "/api/v1/playlist-items",
-			"profiles":      "/api/v1/profiles/{key}",
+			"profiles":      "/api/v1/profiles/{id}",
 			"health":        "/api/v1/health",
 		},
 		"documentation": "https://github.com/display-protocol/dp1",

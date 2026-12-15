@@ -386,9 +386,10 @@ func (h *Handler) DeleteChannel(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// GetProfile GET /api/v1/profiles/:key. Serves the stored profile bytes verbatim under a strong ETag.
+// GetProfile GET /api/v1/profiles/:id[?signer=kid]. Serves the stored profile bytes verbatim under a
+// strong ETag. The segment is a UUID id, or a DID on the legacy alias (served from the read-only table).
 func (h *Handler) GetProfile(c *gin.Context) {
-	rec, err := h.Exec.GetProfile(c.Request.Context(), c.Param("key"))
+	rec, err := h.Exec.GetProfile(c.Request.Context(), c.Param("id"), c.Query("signer"))
 	if err != nil {
 		st, code, msg := mapExecutorError(err)
 		writeError(c.Writer, st, code, msg)
@@ -402,7 +403,7 @@ func (h *Handler) GetProfile(c *gin.Context) {
 	writeBytesIndividualGET(c, rec.Raw)
 }
 
-// PutProfile PUT /api/v1/profiles/:key. The body is the bare signed Profile — no {document,
+// PutProfile PUT /api/v1/profiles/:id. The body is the bare signed Profile — no {document,
 // authorization} envelope: a profile's own "updated" orders versions, so it needs no signed intent (see
 // executor/profile.go). The bytes are not decoded into a request model here: profile.Accept validates
 // them against the schema, and the stored bytes are exactly the received ones.
@@ -416,7 +417,7 @@ func (h *Handler) PutProfile(c *gin.Context) {
 		writeError(c.Writer, http.StatusBadRequest, "bad_request", errTrailingBody.Error())
 		return
 	}
-	rec, created, err := h.Exec.PutProfile(c.Request.Context(), c.Param("key"), raw)
+	rec, created, err := h.Exec.PutProfile(c.Request.Context(), c.Param("id"), raw)
 	if err != nil {
 		h.Log.Debug("put profile", zap.Error(err))
 		st, code, msg := mapExecutorError(err)
@@ -433,4 +434,16 @@ func (h *Handler) PutProfile(c *gin.Context) {
 		status = http.StatusCreated
 	}
 	writeDocument(c, status, rec.Raw)
+}
+
+// ListProfileSigners GET /api/v1/profiles/:id/signers. One {kid, trust, updated} per stored signer,
+// default winner first.
+func (h *Handler) ListProfileSigners(c *gin.Context) {
+	signers, err := h.Exec.ListProfileSigners(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		st, code, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, msg)
+		return
+	}
+	c.JSON(http.StatusOK, signers)
 }

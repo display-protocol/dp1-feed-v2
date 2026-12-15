@@ -64,12 +64,14 @@ playlist:
   # Set DP1_FEED_PUBLIC_BASE_URL to an externally reachable URL when clients are enabled.
   public_base_url: "http://localhost:8787"
 
-# Signed DP-1 Profiles (PUT/GET /api/v1/profiles/{key}). A profile signed by its own subject key is
+# Signed DP-1 Profiles (PUT/GET /api/v1/profiles/{id}). A profile signed by its own entity.key is
 # always accepted. trusted_publishers lists the signer DIDs that may also store a profile on a subject's
 # behalf; leave it empty to accept self-signed profiles only. Env: DP1_FEED_PROFILE_TRUSTED_PUBLISHERS
-# (comma-separated).
+# (comma-separated). max_signers_per_id caps the self-signed signers stored per id (publisher-signed
+# profiles are not counted). Env: DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID.
 profiles:
   trusted_publishers: []
+  max_signers_per_id: 16
 
 # Optional channel lifecycle consumers. Keep private_key_hex in
 # DP1_FEED_WEBHOOK_PRIVATE_KEY_HEX outside checked-in YAML.
