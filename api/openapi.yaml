@@ -1687,8 +1687,16 @@ components:
         id:
           type: string
           description: >-
-            Producer-scoped identifier for the entity, distinct from `key`: stable within one producer's
-            catalog, not verifiable and not comparable across producers.
+            Identity of a named person (an individual, a group or an organization), distinct from `key`.
+            A UUID is globally unique and the only form that may carry `ref` or address a Profile; any
+            other value is an opaque label scoped to its producer, stable within one producer's catalog,
+            not verifiable and not comparable across producers.
+        slug:
+          type: string
+          description: >-
+            Label of the person's profile page, for links (lowercase letters, digits and single hyphens;
+            value-level rules are dp1-go's). Not an identity: two hosts may use one slug for two people,
+            so it is never compared or merged on, and this feed does not index it.
         url:
           type: string
           format: uri
