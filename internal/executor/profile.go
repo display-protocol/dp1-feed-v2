@@ -1,20 +1,27 @@
 package executor
 
-// Profile hosting: PUT/GET /api/v1/profiles/{key} for signed DP-1 Profiles (core v1.2.0 profile.md,
-// display-protocol/dp1#68). The resource is deliberately small and shares none of the document machinery
+// Profile hosting: PUT/GET /api/v1/profiles/{id} for signed DP-1 Profiles (core profile.md, display-protocol/dp1#68;
+// identity design 2026-12-15 §6). The resource is deliberately small and shares none of the document machinery
 // (owner sets, signed intents, tombstones, feed co-signature, webhooks):
 //
-//   - Identity is the profile's entity.key (a DID). There is no id, slug or created to pin, so the row is
-//     keyed by the normalized key and the URL a consumer puts in Entity.ref is stable per key.
+//   - Identity is the profile's entity.id, a UUID, compared lower-cased (profile.NormalizeID). A row is
+//     (id, signer): several signers can each host their own Profile of one person and never overwrite one
+//     another, so a Profile somebody else signed for the same id cannot displace the publisher's. A bare
+//     GET picks a default winner, but the normative choice is the consumer's (it asks ?signer=<kid>).
 //   - Write authority follows the signer's kid, never the declared role (the role is not covered by the
-//     signature; profile.md §5.1): the subject's own key may always write its profile, and a publisher may
-//     write on the subject's behalf only when this feed's operator listed its kid
-//     (profiles.trusted_publishers). Without that allowlist any key could overwrite the publisher profile
-//     a document points to — signing is permissionless — and consumers would fall back to the inline
-//     Entity: a free denial of every hosted publisher profile.
-//   - Rollback is blocked by the profile's own "updated", which is inside the signed bytes: a replace must
-//     carry a strictly newer one. That is why no signed intent is needed here, unlike playlists and
-//     channels, whose documents carry nothing that orders versions.
+//     signature; profile.md §5.1): a Profile signed by its own entity.key may always be written, and one
+//     signed by a publisher only when this feed's operator listed its kid (profiles.trusted_publishers).
+//     Without that allowlist any key could overwrite the publisher Profile a document points to — signing
+//     is permissionless — and consumers would fall back to the inline Entity: a free denial of every
+//     hosted publisher Profile.
+//   - Rollback is blocked per (id, signer) by the profile's own "updated", which is inside the signed
+//     bytes: a replace must carry a strictly newer one. That is why no signed intent is needed here,
+//     unlike playlists and channels, whose documents carry nothing that orders versions.
+//   - Signing is permissionless, so the number of self-signed signers stored per id is capped
+//     (profiles.max_signers_per_id): without a cap anyone could fill an id's signer list and storage.
+//     Publisher-signed rows are exempt, so squatters cannot crowd the publisher out.
+//   - The Profiles published before ids (one per subject DID, migration 000010) stay readable at
+//     GET /api/v1/profiles/{did}, byte for byte, from the old table, which nothing writes any more.
 //   - The feed never co-signs and never rewrites a profile. A feed signature would make a consumer that
 //     trusts the feed's key (as a profile publisher) accept every profile stored here.
 
@@ -22,6 +29,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -36,23 +44,36 @@ import (
 
 // Profile errors. Each maps to one HTTP status in httpserver.mapExecutorError.
 var (
-	// ErrInvalidProfileKey: the path key is not a DID (400).
-	ErrInvalidProfileKey = errors.New("profile key must be a DID")
-	// ErrProfileSubjectMismatch: the profile's entity.key is not the DID in the path (400).
-	ErrProfileSubjectMismatch = errors.New("profile entity.key does not match the profile key in the path")
-	// ErrProfileSignerNotAccepted: signatures verified, but none by the subject or a publisher this feed
-	// accepts (403).
-	ErrProfileSignerNotAccepted = errors.New("profile is not signed by its subject or by a publisher this feed accepts")
-	// ErrProfileStale: the profile's "updated" is not newer than the stored one's (409). Equal bytes are
-	// not this error: re-sending the stored profile is an idempotent 200.
-	ErrProfileStale = errors.New(`profile "updated" must be newer than the stored profile's`)
-	// ErrProfileSubjectSigned: a publisher-signed profile cannot replace one the subject signed (409).
-	ErrProfileSubjectSigned = errors.New("the stored profile is signed by its subject; a publisher-signed profile cannot replace it")
+	// ErrInvalidProfileID: the path id is not a UUID (400).
+	ErrInvalidProfileID = errors.New("profile id must be a UUID")
+	// ErrProfileLegacyReadOnly: a write or ?signer= aimed at the legacy DID route (400).
+	ErrProfileLegacyReadOnly = errors.New("a DID in the path is the read-only legacy route; use the profile's entity.id (a UUID)")
+	// ErrProfileSubjectMismatch: the profile's entity.id is not the id in the path (400).
+	ErrProfileSubjectMismatch = errors.New("profile entity.id does not match the profile id in the path")
+	// ErrProfileSignerNotAccepted: signatures verified, but none by the profile's own entity.key or by a
+	// publisher this feed accepts (403).
+	ErrProfileSignerNotAccepted = errors.New("profile is not signed by its own entity.key or by a publisher this feed accepts")
+	// ErrProfileStale: the profile's "updated" is not newer than the one stored for the same id and
+	// signer (409). Equal bytes are not this error: re-sending the stored profile is an idempotent 200.
+	ErrProfileStale = errors.New(`profile "updated" must be newer than the stored profile's for this signer`)
+	// ErrProfileSignerLimit: the id already holds the maximum number of self-signed signers (409).
+	ErrProfileSignerLimit = errors.New("this profile id already has the maximum number of stored signers")
 	// ErrProfileNotAccepted: profile.Accept refused the body for a reason this package does not name
 	// (400). It is the catch-all of mapProfileAcceptError, so a refusal the SDK adds later reaches the
 	// client as a 400 rather than an internal error.
 	ErrProfileNotAccepted = errors.New("profile not accepted")
 )
+
+// defaultProfileMaxSigners is the per-id cap on self-signed signers when WithProfileMaxSignersPerID is
+// not set. Mirrors config.DefaultProfileMaxSigners (duplicated so executor stays free of config).
+const defaultProfileMaxSigners = 16
+
+// ProfileSigner is one entry of GET /api/v1/profiles/{id}/signers.
+type ProfileSigner struct {
+	Kid     string             `json:"kid"`
+	Trust   store.ProfileTrust `json:"trust"`
+	Updated string             `json:"updated"`
+}
 
 // IsProfileForbiddenError reports whether err refuses a profile because of who signed it.
 func IsProfileForbiddenError(err error) bool {
@@ -61,12 +82,12 @@ func IsProfileForbiddenError(err error) bool {
 
 // IsProfileConflictError reports whether err refuses a profile because of the stored one.
 func IsProfileConflictError(err error) bool {
-	return errors.Is(err, ErrProfileStale) || errors.Is(err, ErrProfileSubjectSigned)
+	return errors.Is(err, ErrProfileStale) || errors.Is(err, ErrProfileSignerLimit)
 }
 
 // IsProfileBadRequestError reports whether err refuses a profile request as malformed.
 func IsProfileBadRequestError(err error) bool {
-	return errors.Is(err, ErrInvalidProfileKey) || errors.Is(err, ErrProfileSubjectMismatch) ||
+	return errors.Is(err, ErrInvalidProfileID) || errors.Is(err, ErrProfileLegacyReadOnly) || errors.Is(err, ErrProfileSubjectMismatch) ||
 		errors.Is(err, ErrProfileNotAccepted)
 }
 
@@ -79,6 +100,16 @@ func WithProfileTrustedPublishers(kids []string) Option {
 			if k = strings.TrimSpace(k); k != "" {
 				e.profilePublishers = append(e.profilePublishers, k)
 			}
+		}
+	}
+}
+
+// WithProfileMaxSignersPerID caps the self-signed signers stored per profile id. A non-positive value
+// leaves the default (defaultProfileMaxSigners) in place.
+func WithProfileMaxSignersPerID(n int) Option {
+	return func(e *impl) {
+		if n > 0 {
+			e.profileMaxSigners = n
 		}
 	}
 }
@@ -100,42 +131,113 @@ func NormalizeProfileKey(key string) string {
 	return key[:i+1] + strings.ToLower(key[i+1:])
 }
 
-// profileKeyFromPath trims and normalizes the path key, refusing anything that is not a DID.
-func profileKeyFromPath(key string) (string, error) {
-	key = strings.TrimSpace(key)
-	if !strings.HasPrefix(key, "did:") || len(key) <= len("did:") {
-		return "", ErrInvalidProfileKey
+// profilePath classifies the path segment: a UUID id (normalized), or a DID for the legacy alias.
+func profilePath(seg string) (id, did string, err error) {
+	seg = strings.TrimSpace(seg)
+	if strings.HasPrefix(seg, "did:") && len(seg) > len("did:") {
+		return "", NormalizeProfileKey(seg), nil
 	}
-	return NormalizeProfileKey(key), nil
+	id, ok := profile.NormalizeID(seg)
+	if !ok {
+		return "", "", ErrInvalidProfileID
+	}
+	return id, "", nil
 }
 
 // GetProfile implements Executor.
-func (e *impl) GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error) {
-	subject, err := profileKeyFromPath(key)
+func (e *impl) GetProfile(ctx context.Context, key, signer string) (*store.ProfileRecord, error) {
+	id, did, err := profilePath(key)
 	if err != nil {
 		return nil, err
 	}
-	return e.store.GetProfile(ctx, subject)
+	if did != "" {
+		if strings.TrimSpace(signer) != "" {
+			return nil, ErrProfileLegacyReadOnly
+		}
+		return e.store.GetLegacyProfile(ctx, did)
+	}
+	if signer = strings.TrimSpace(signer); signer != "" {
+		return e.store.GetProfile(ctx, id, NormalizeProfileKey(signer))
+	}
+	rows, err := e.store.ListProfiles(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("profile %q: %w", id, store.ErrNotFound)
+	}
+	// ListProfiles orders publisher-trust rows first, then earliest stored: the default winner.
+	return &rows[0], nil
 }
 
-// PutProfile implements Executor. It accepts raw for the subject named by key when:
+// ListProfileSigners implements Executor.
+func (e *impl) ListProfileSigners(ctx context.Context, key string) ([]ProfileSigner, error) {
+	id, did, err := profilePath(key)
+	if err != nil {
+		return nil, err
+	}
+	if did != "" {
+		return nil, ErrProfileLegacyReadOnly
+	}
+	rows, err := e.store.ListProfiles(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("profile %q: %w", id, store.ErrNotFound)
+	}
+	out := make([]ProfileSigner, 0, len(rows))
+	for _, r := range rows {
+		// "updated" is the profile's own, read from the stored bytes (not the row's generation token).
+		upd, _, err := storedProfileUpdated(r.Raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ProfileSigner{Kid: r.SignerKid, Trust: r.Trust, Updated: upd})
+	}
+	return out, nil
+}
+
+// profileEntityKey reads entity.key from raw without validating it; "" when absent or undecodable
+// (profile.Accept then reports the real problem).
+func profileEntityKey(raw []byte) string {
+	var v struct {
+		Entity struct {
+			Key string `json:"key"`
+		} `json:"entity"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return ""
+	}
+	return v.Entity.Key
+}
+
+// PutProfile implements Executor. It accepts raw for the id in the path when:
 //
-//  1. raw is a schema-valid Profile, at least one signature verifies, its entity.key is the path key,
-//     a verified signer is the subject or an allowlisted publisher, and "updated" is no more than five
-//     minutes ahead of now — dp1-go profile.Accept, the same rule a consumer applies (profile.md §4.2–4.4);
+//  1. raw is a schema-valid Profile, at least one signature verifies, its entity.id is the path id, a
+//     verified signer is its own entity.key (the subject) or an allowlisted publisher, and "updated" is no
+//     more than five minutes ahead of now — dp1-go profile.Accept, the same rule a consumer applies
+//     (profile.md §4.2–4.4). The entry handed to Accept is {id, entity.key read from the body}: the feed
+//     has no referring document, so "the key the entry declares" is the key the Profile declares for
+//     itself, which is what makes "signed by its own key" the self-signed test (profile.md §5.2);
 //  2. every signature on it verifies. Stricter than §5.1, which lets a consumer ignore a signature it
 //     cannot verify: the feed refuses to host bytes carrying a signature nobody can check, as it does for
 //     playlists and channels;
-//  3. against a stored profile: identical bytes are a no-op; a publisher-signed profile never replaces a
-//     subject-signed one; otherwise "updated" must be strictly newer (rollback and replay protection).
+//  3. against the row stored for (id, signer): identical bytes are a no-op; otherwise "updated" must be
+//     strictly newer (rollback and replay protection). Other signers' rows are never read or changed;
+//  4. a new self-signed row does not take the id past the signer cap.
 //
 // created reports whether a new row was inserted.
 func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *store.ProfileRecord, created bool, err error) {
-	subject, err := profileKeyFromPath(key)
+	id, did, err := profilePath(key)
 	if err != nil {
 		return nil, false, err
 	}
-	acc, err := profile.Accept(raw, identity.Entity{Key: subject}, profile.Options{
+	if did != "" {
+		return nil, false, ErrProfileLegacyReadOnly
+	}
+	entityKey := profileEntityKey(raw)
+	acc, err := profile.Accept(raw, identity.Entity{ID: id, Key: entityKey}, profile.Options{
 		TrustedPublishers: e.profilePublishers,
 	})
 	if err != nil {
@@ -152,20 +254,21 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 	}
 
 	next := &store.ProfileRecord{
-		SubjectKey: subject,
+		ID:         id,
+		SubjectKey: NormalizeProfileKey(entityKey),
 		Trust:      store.ProfileTrustPublisher,
-		SignerKid:  acc.Signer,
+		SignerKid:  NormalizeProfileKey(acc.Signer),
 		Raw:        raw,
 	}
 	if acc.Trust == profile.TrustSubject {
 		next.Trust = store.ProfileTrustSubject
 	}
 
-	stored, err := e.store.GetProfile(ctx, subject)
+	stored, err := e.store.GetProfile(ctx, id, next.SignerKid)
 	if errors.Is(err, store.ErrNotFound) {
-		out, err := e.store.PutProfile(ctx, next, nil)
+		out, err := e.store.PutProfile(ctx, next, nil, e.profileMaxSigners)
 		if err != nil {
-			return nil, false, err
+			return nil, false, mapProfileStoreError(err)
 		}
 		return out, true, nil
 	}
@@ -176,9 +279,6 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 	if bytes.Equal(stored.Raw, raw) {
 		return stored, false, nil
 	}
-	if stored.Trust == store.ProfileTrustSubject && next.Trust != store.ProfileTrustSubject {
-		return nil, false, ErrProfileSubjectSigned
-	}
 	storedUpdatedRaw, storedUpdated, err := storedProfileUpdated(stored.Raw)
 	if err != nil {
 		return nil, false, err
@@ -187,11 +287,18 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 		return nil, false, fmt.Errorf("%w (stored %s, submitted %s)", ErrProfileStale, storedUpdatedRaw, acc.Profile.Updated)
 	}
 	expected := stored.UpdatedAt
-	out, err := e.store.PutProfile(ctx, next, &expected)
+	out, err := e.store.PutProfile(ctx, next, &expected, e.profileMaxSigners)
 	if err != nil {
-		return nil, false, err
+		return nil, false, mapProfileStoreError(err)
 	}
 	return out, false, nil
+}
+
+func mapProfileStoreError(err error) error {
+	if errors.Is(err, store.ErrProfileSignerLimit) {
+		return ErrProfileSignerLimit
+	}
+	return err
 }
 
 // storedProfileUpdated reads "updated" from the stored bytes rather than from a timestamptz column: the

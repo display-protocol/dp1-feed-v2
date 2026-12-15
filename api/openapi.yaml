@@ -9,7 +9,7 @@ info:
     - DP-1 playlist management with v1.1+ multisig support
     - Channel management (requires extensions enabled)
     - Playlist item indexing and querying
-    - Hosting of signed DP-1 Profiles (`/api/v1/profiles/{key}`), the documents an Entity's `ref` points to
+    - Hosting of signed DP-1 Profiles (`/api/v1/profiles/{id}`), the documents an Entity's `ref` points to
 
     Profiles follow their own, smaller rules (see the `profiles` tag): no owner set, no signed intent,
     no feed co-signature, stored and served byte-for-byte. Everything below about owners, intents and
@@ -85,9 +85,10 @@ tags:
     description: Indexed playlist items
   - name: profiles
     description: >-
-      Signed DP-1 Profiles (core v1.2.0 profile.md), one per subject DID. The URL
-      `{publicBaseURL}/api/v1/profiles/{key}` is stable per key and is what a document puts in an
-      Entity's `ref`.
+      Signed DP-1 Profiles (core profile.md), addressed by the person's `entity.id` (a UUID). One
+      Profile is stored per (id, signer); `{publicBaseURL}/api/v1/profiles/{id}` is stable per id and is
+      what a document puts in an Entity's `ref`, with `?signer=<kid>` to pick one signer's Profile.
+      `GET /api/v1/profiles/{did}` is a read-only alias for the Profiles published before ids existed.
 
 paths:
   /health:
@@ -648,23 +649,31 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
-  /api/v1/profiles/{key}:
+  /api/v1/profiles/{id}:
     get:
       tags: [profiles]
       summary: Get profile
       description: |
-        Returns the signed DP-1 Profile stored for the subject DID `key`, byte-for-byte as it was PUT.
-        The feed adds no signature of its own and rewrites nothing, so the response verifies exactly as
-        the signer produced it.
+        Returns a signed DP-1 Profile of the person `id`, byte-for-byte as it was PUT. The feed adds no
+        signature of its own and rewrites nothing, so the response verifies exactly as the signer produced it.
 
-        The key is compared as profile.md §4.3 compares DIDs: as written, except that the address of a
-        `did:pkh:eip155` DID is case-insensitive (a checksummed and a lower-case address name one
-        profile; the chain id is part of the key). Hosting does not make a profile trusted — a consumer
-        still applies profile.md §4.2 itself, including whom it trusts as a publisher.
+        `id` is a UUID, compared lower-cased. Several signers may each host a Profile of one id. Without
+        `signer` the response is the **default winner**: the Profile signed by a publisher on the operator's
+        `profiles.trusted_publishers` list if one is stored, else the earliest-stored self-signed one. That is
+        only a default for readers that do nothing else: the feed cannot tell the real subject from someone
+        who signed first with another key, so a consumer that knows the key it expects asks
+        `?signer=<that key>` and applies profile.md §4.2 itself, including whom it trusts as a publisher.
+        Hosting does not make a profile trusted.
+
+        **Legacy alias.** A path segment that is a DID (`did:…`) is served from the table of Profiles
+        published before ids existed, one per subject DID, byte for byte as they were stored. The DID is
+        compared as profile.md §4.3 compares DIDs (the address of a `did:pkh:eip155` DID is
+        case-insensitive). That route is read-only and does not take `signer`.
 
         Strong `ETag` (SHA-256 of the body) and `If-None-Match` (304) apply.
       parameters:
-        - $ref: '#/components/parameters/ProfileKey'
+        - $ref: '#/components/parameters/ProfileId'
+        - $ref: '#/components/parameters/ProfileSigner'
         - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
@@ -688,34 +697,40 @@ paths:
 
     put:
       tags: [profiles]
-      summary: Create or replace profile
+      summary: Create or replace a signer's profile of an id
       description: |
-        Stores the signed Profile in the body as the profile of `key`. The body is the bare profile — no
-        `{document, authorization}` envelope and no signed intent: the profile's own `updated`, inside its
-        signed bytes, is what orders versions.
+        Stores the signed Profile in the body as the Profile of `id` under the signer that made it
+        acceptable. The body is the bare profile — no `{document, authorization}` envelope and no signed
+        intent: the profile's own `updated`, inside its signed bytes, is what orders versions. The path must
+        be the UUID `id`; a DID path is the read-only legacy alias (`400`).
 
         Accepted when, in order:
         1. it validates against the DP-1 Profile schema (`400 validation_error`);
-        2. at least one signature verifies (`400 signature_verification_failed`), and its `entity.key` is
-           the path key (`400 bad_request`);
-        3. a verifying signer is the subject itself (`kid` equal to `entity.key`) or a publisher DID the
-           operator listed in `profiles.trusted_publishers` (`403 forbidden` otherwise). The declared
-           `role` is not consulted: it is outside the signed bytes;
+        2. at least one signature verifies (`400 signature_verification_failed`), and its `entity.id` is the
+           path id, compared lower-cased (`400 bad_request`);
+        3. a verifying signer is the Profile's own `entity.key` (`kid` equal to it: a self-signed Profile) or
+           a publisher DID the operator listed in `profiles.trusted_publishers` (`403 forbidden`
+           otherwise). The declared `role` is not consulted: it is outside the signed bytes. A
+           publisher-signed Profile needs no `entity.key`;
         4. `updated` parses as RFC 3339 with upper-case `T`/`Z` (dp1-go's parser refuses the lower-case
            forms the schema admits) and is no more than five minutes ahead of server time
            (`400 invalid_timestamp`);
         5. **every** signature verifies (`400 signature_verification_failed`) — stricter than profile.md
            §5.1, which lets a consumer ignore signatures it cannot verify; this feed does not host bytes
            carrying a signature nobody can check;
-        6. against the stored profile: identical bytes are an idempotent `200`; a publisher-signed
-           profile never replaces one the subject signed (`409`); otherwise `updated` must be strictly
-           newer than the stored one's (`409`), compared at full written precision. That is the rollback
-           and replay protection.
+        6. against the row stored for the same (id, signer): identical bytes are an idempotent `200`;
+           otherwise `updated` must be strictly newer than the stored one's (`409`), compared at full
+           written precision. That is the rollback and replay protection. Different signers never
+           overwrite each other, so a publisher-signed Profile and a self-signed one of one id coexist;
+        7. a new self-signed signer must not take the id past `profiles.max_signers_per_id` (default 16,
+           env `DP1_FEED_PROFILE_MAX_SIGNERS_PER_ID`) self-signed signers (`409`). Publisher-signed
+           Profiles are not counted, so they cannot be crowded out. A signer already stored can always
+           replace its own Profile.
 
         A lost race between two writers is `409 conflict`; re-read and retry. There is no DELETE:
         withdrawing a profile is undefined in profile.md §1.2.
       parameters:
-        - $ref: '#/components/parameters/ProfileKey'
+        - $ref: '#/components/parameters/ProfileId'
       requestBody:
         required: true
         content:
@@ -740,18 +755,18 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          description: The signatures verify, but none is by the subject or an allowlisted publisher.
+          description: The signatures verify, but none is by the profile's own `entity.key` or an allowlisted publisher.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: forbidden
-                message: profile is not signed by its subject or by a publisher this feed accepts
+                message: profile is not signed by its own entity.key or by a publisher this feed accepts
         '409':
           description: >-
-            Refused against the stored profile: `updated` is not newer, a publisher-signed profile would
-            replace a subject-signed one, or a concurrent write won.
+            Refused against what is stored: `updated` is not newer than the same signer's stored Profile,
+            the id already holds the maximum number of self-signed signers, or a concurrent write won.
           content:
             application/json:
               schema:
@@ -760,26 +775,74 @@ paths:
                 stale:
                   value:
                     error: conflict
-                    message: 'profile "updated" must be newer than the stored profile''s (stored 2026-12-10T00:00:00Z, submitted 2026-12-09T00:00:00Z)'
-                subjectSigned:
+                    message: 'profile "updated" must be newer than the stored profile''s for this signer (stored 2026-12-10T00:00:00Z, submitted 2026-12-09T00:00:00Z)'
+                signerLimit:
                   value:
                     error: conflict
-                    message: the stored profile is signed by its subject; a publisher-signed profile cannot replace it
+                    message: this profile id already has the maximum number of stored signers
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
 
+  /api/v1/profiles/{id}/signers:
+    get:
+      tags: [profiles]
+      summary: List the signers stored for a profile id
+      description: |
+        One entry per signer with a stored Profile of `id`, in the order the default read prefers them
+        (publisher-signed first, then earliest stored). `kid` is the signer in the feed's normal form (the
+        address of a `did:pkh:eip155` kid lower-cased), `trust` is why the feed accepted it (`subject`: its
+        own `entity.key` signed; `publisher`: an operator-listed publisher), `updated` is the Profile's own
+        `updated`. Pass a `kid` as `?signer=` on the Profile route to fetch that signer's Profile.
+        A DID path is refused (`400`): the legacy alias has no signers.
+      parameters:
+        - $ref: '#/components/parameters/ProfileId'
+      responses:
+        '200':
+          description: The signers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [kid, trust, updated]
+                  properties:
+                    kid:
+                      type: string
+                    trust:
+                      type: string
+                      enum: [subject, publisher]
+                    updated:
+                      type: string
+                      format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   parameters:
-    ProfileKey:
-      name: key
+    ProfileId:
+      name: id
       in: path
       required: true
       description: >-
-        The subject's DID, as in the profile's `entity.key` (for example `did:key:z6Mk…` or
-        `did:pkh:eip155:1:0x…`). `did:pkh:eip155` addresses are matched case-insensitively.
+        The person's identity: the profile's `entity.id`, a UUID in any letter case. On `GET` (not `PUT`, not
+        `/signers`) a DID (`did:key:z6Mk…`, `did:pkh:eip155:1:0x…`) selects the read-only legacy alias.
       schema:
         type: string
-        pattern: '^did:.+'
+      example: 3b1f0a52-6f0e-4a56-9d3c-0d3d6d3a1c11
+
+    ProfileSigner:
+      name: signer
+      in: query
+      required: false
+      description: >-
+        The kid of the signer whose Profile to return (a value from `/signers`). Absent: the default winner.
+        Not accepted on the DID alias.
+      schema:
+        type: string
       example: did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH
 
     IdOrSlug:
@@ -1662,21 +1725,22 @@ components:
           format: uri
           description: >-
             Absolute URI of a signed, updatable Profile of this entity (DP-1 core profile.md), for example
-            this feed's `/api/v1/profiles/{key}`. An entity with `ref` must carry `key`, equal to the
-            profile's `entity.key`; the other members stay the offline fallback.
+            this feed's `/api/v1/profiles/{id}`. The Profile is accepted for the entity when its
+            `entity.id` is the same identity; the other members stay the offline fallback.
 
     Profile:
       type: object
       description: >-
-        A signed DP-1 Profile (core v1.2.0 profile.md, schemas/profile.json, profileVersion 0.1.0): an
-        updatable description of one person or organization that an Entity points to with `ref`. Its
-        `entity` is an Entity with `key` required and without `role` or `ref`. The full value-level
+        A signed DP-1 Profile (core profile.md, schemas/profile.json, profileVersion 0.2.0; 0.1.0 bodies
+        published earlier are still served): an updatable description of one person or organization that an
+        Entity points to with `ref`. Its `entity` is an Entity with `id` (a UUID) required, `key` present
+        only when the subject signs with it, and without `role` or `ref`. The full value-level
         schema is dp1-go's; this summary does not restate it.
       required: [profileVersion, updated, entity, signatures]
       properties:
         profileVersion:
           type: string
-          example: 0.1.0
+          example: 0.2.0
         updated:
           type: string
           format: date-time

@@ -13,12 +13,12 @@ import (
 	context "context"
 	reflect "reflect"
 
+	executor "github.com/display-protocol/dp1-feed-v2/internal/executor"
+	models "github.com/display-protocol/dp1-feed-v2/internal/models"
+	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 	playlist "github.com/display-protocol/dp1-go/playlist"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
-
-	models "github.com/display-protocol/dp1-feed-v2/internal/models"
-	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
 // MockExecutor is a mock of Executor interface.
@@ -163,18 +163,18 @@ func (mr *MockExecutorMockRecorder) GetPlaylistItem(ctx, itemID any) *gomock.Cal
 }
 
 // GetProfile mocks base method.
-func (m *MockExecutor) GetProfile(ctx context.Context, key string) (*store.ProfileRecord, error) {
+func (m *MockExecutor) GetProfile(ctx context.Context, key, signer string) (*store.ProfileRecord, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetProfile", ctx, key)
+	ret := m.ctrl.Call(m, "GetProfile", ctx, key, signer)
 	ret0, _ := ret[0].(*store.ProfileRecord)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetProfile indicates an expected call of GetProfile.
-func (mr *MockExecutorMockRecorder) GetProfile(ctx, key any) *gomock.Call {
+func (mr *MockExecutorMockRecorder) GetProfile(ctx, key, signer any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockExecutor)(nil).GetProfile), ctx, key)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockExecutor)(nil).GetProfile), ctx, key, signer)
 }
 
 // ListChannels mocks base method.
@@ -225,10 +225,25 @@ func (mr *MockExecutorMockRecorder) ListPlaylists(ctx, limit, cursor, sort, chan
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPlaylists", reflect.TypeOf((*MockExecutor)(nil).ListPlaylists), ctx, limit, cursor, sort, channelFilter, curatorFilter)
 }
 
-// PutProfile mocks base method.
-func (m *MockExecutor) PutProfile(ctx context.Context, key string, raw []byte) (*store.ProfileRecord, bool, error) {
+// ListProfileSigners mocks base method.
+func (m *MockExecutor) ListProfileSigners(ctx context.Context, id string) ([]executor.ProfileSigner, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PutProfile", ctx, key, raw)
+	ret := m.ctrl.Call(m, "ListProfileSigners", ctx, id)
+	ret0, _ := ret[0].([]executor.ProfileSigner)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListProfileSigners indicates an expected call of ListProfileSigners.
+func (mr *MockExecutorMockRecorder) ListProfileSigners(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfileSigners", reflect.TypeOf((*MockExecutor)(nil).ListProfileSigners), ctx, id)
+}
+
+// PutProfile mocks base method.
+func (m *MockExecutor) PutProfile(ctx context.Context, id string, raw []byte) (*store.ProfileRecord, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PutProfile", ctx, id, raw)
 	ret0, _ := ret[0].(*store.ProfileRecord)
 	ret1, _ := ret[1].(bool)
 	ret2, _ := ret[2].(error)
@@ -236,9 +251,9 @@ func (m *MockExecutor) PutProfile(ctx context.Context, key string, raw []byte) (
 }
 
 // PutProfile indicates an expected call of PutProfile.
-func (mr *MockExecutorMockRecorder) PutProfile(ctx, key, raw any) *gomock.Call {
+func (mr *MockExecutorMockRecorder) PutProfile(ctx, id, raw any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutProfile", reflect.TypeOf((*MockExecutor)(nil).PutProfile), ctx, key, raw)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PutProfile", reflect.TypeOf((*MockExecutor)(nil).PutProfile), ctx, id, raw)
 }
 
 // ReplaceChannel mocks base method.
