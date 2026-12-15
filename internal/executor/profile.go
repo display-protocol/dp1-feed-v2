@@ -29,7 +29,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -198,18 +197,16 @@ func (e *impl) ListProfileSigners(ctx context.Context, key string) ([]ProfileSig
 	return out, nil
 }
 
-// profileEntityKey reads entity.key from raw without validating it; "" when absent or undecodable
-// (profile.Accept then reports the real problem).
+// profileEntityKey reads entity.key from raw the way profile.Accept decodes it, "" when absent or
+// undecodable (Accept then reports the real problem). It must use dp1-go's own decoder: a plain
+// encoding/json decode folds a case-variant member ("Entity", "Key") onto the field, so the key the
+// self-signed check compares could differ from the schema-validated entity.key the row is stored under.
 func profileEntityKey(raw []byte) string {
-	var v struct {
-		Entity struct {
-			Key string `json:"key"`
-		} `json:"entity"`
-	}
-	if json.Unmarshal(raw, &v) != nil {
+	var p profile.Profile
+	if p.UnmarshalJSON(raw) != nil {
 		return ""
 	}
-	return v.Entity.Key
+	return p.Entity.Key
 }
 
 // PutProfile implements Executor. It accepts raw for the id in the path when:

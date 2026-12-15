@@ -1,4 +1,4 @@
--- Profiles addressed by identity (DP-1 profile.md v0.2.0; design 2026-12-15 §6, §9): one row per
+-- Profiles addressed by identity (DP-1 profile.md; design 2026-12-15 §6, §9): one row per
 -- (entity.id, signer), so several signers can each host their own Profile of one person.
 --
 -- id_norm is the profile's entity.id lower-cased (dp1-go profile.NormalizeID): a UUID, nothing else.

@@ -553,3 +553,30 @@ func TestPutProfile_ReplaceOrderLongFractionIsLinear(t *testing.T) {
 		t.Fatalf("puts = %d, want 2", st.puts)
 	}
 }
+
+// A case-variant duplicate member must not move the key the self-signed check uses: the canonical,
+// schema-validated entity.key names Victim, so a signature by Mallory (whose key sits in a decoy "Entity"
+// member) is a stranger's, not the subject's.
+func TestPutProfile_DecoyEntityMemberCannotForgeSelfSigned(t *testing.T) {
+	victim := newEd25519ProfileSigner(t)
+	mallory := newEd25519ProfileSigner(t)
+	doc := map[string]any{
+		"profileVersion": profile.Version,
+		"updated":        ts(-time.Hour),
+		"entity":         map[string]any{"name": "V", "id": aliceID, "key": victim.did},
+		"Entity":         map[string]any{"key": mallory.did},
+	}
+	unsigned, _ := json.Marshal(doc)
+	sig, err := sign.SignMulti(unsigned, mallory.signer, profile.RoleSubject, "2026-12-10T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc["signatures"] = []playlist.Signature{sig}
+	raw, _ := json.Marshal(doc)
+
+	st := newProfileStore()
+	_, _, err = profileExecutor(st).PutProfile(context.Background(), aliceID, raw)
+	if err == nil || !executor.IsProfileForbiddenError(err) || st.puts != 0 {
+		t.Fatalf("err = %v, puts = %d", err, st.puts)
+	}
+}

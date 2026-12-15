@@ -1731,8 +1731,8 @@ components:
     Profile:
       type: object
       description: >-
-        A signed DP-1 Profile (core profile.md, schemas/profile.json, profileVersion 0.2.0; 0.1.0 bodies
-        published earlier are still served): an updatable description of one person or organization that an
+        A signed DP-1 Profile (core profile.md, schemas/profile.json, profileVersion 0.1.0 — the draft was
+        changed in place for ids; bodies published earlier are still served): an updatable description of one person or organization that an
         Entity points to with `ref`. Its `entity` is an Entity with `id` (a UUID) required, `key` present
         only when the subject signs with it, and without `role` or `ref`. The full value-level
         schema is dp1-go's; this summary does not restate it.
@@ -1740,7 +1740,7 @@ components:
       properties:
         profileVersion:
           type: string
-          example: 0.2.0
+          example: 0.1.0
         updated:
           type: string
           format: date-time
