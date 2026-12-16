@@ -44,9 +44,14 @@ package executor
 // relayer and cannot until DP-1 covers `role` in the signed bytes. Documented in docs/api_design.md and
 // pinned by TestIntegration_Ownership_RelabeledRoleIsNotDetected.
 //
-// Ownership of a stored resource may grow on replace but never shrink: adding an owner is monotone
-// (nobody loses authority), removing one is an eviction primitive a co-owner could turn against the
-// others. Every key entering the owner set on replace must itself sign the document in the owner role —
+// An owner who has signed a stored resource can never be removed: removal is an eviction primitive a
+// co-owner could turn against the others. A declared playlist curator that has NEVER signed it in the
+// owner role may be removed by any owner: a publisher can list other people's keys without their
+// signature (create does not require it), and those listings must be correctable. Until removed such a
+// key keeps full authority, and signing once makes it permanent. "Has signed" is remembered per row
+// (signedOwners), because a replace stores only the latest submission's signatures. An intent
+// signature does not count, only one on a stored document. Channels are unaffected: their publisher
+// must sign at create, and channel curators are not owners. Every key entering the owner set on replace must itself sign the document in the owner role —
 // that proves key possession and consent to being listed, and stops an owner from attributing the
 // document to an arbitrary public key. Self-removal via the intent is the natural future extension and
 // is not built.
@@ -82,8 +87,8 @@ var (
 	// ErrNotResourceOwner is returned when no verifying signature comes from a stored owner acting in the
 	// owner role, so the request may not replace or delete the resource.
 	ErrNotResourceOwner = errors.New("request is not signed by an owner of the resource")
-	// ErrOwnerRemoved is returned when a replace would drop a key from the stored owner set. Owners may be
-	// added, never removed: removal would let one co-owner evict another.
+	// ErrOwnerRemoved is returned when a replace would drop an owner who has signed (see signedOwners),
+	// or the owner declaration itself: removal would let one co-owner evict another.
 	ErrOwnerRemoved = errors.New("owners cannot be removed from a resource")
 	// ErrOwnerConsentRequired is returned when a replace adds an owner whose key did not sign the incoming
 	// document in the owner role. Without that signature the feed would co-sign and serve an attribution
@@ -211,8 +216,34 @@ func requireDeclarationRetained(storedDeclared, incomingDeclared keySet) error {
 	return nil
 }
 
-// requireOwnersRetained enforces the no-eviction half of the replace rule: every stored owner must still
-// be in the incoming owner set. Runs before signature verification because it needs none.
+// signedOwners returns the members of owners that have signed in ownerRole: those recorded on the row
+// plus those signing the given document. The caller must have verified sigs, or take them from a stored
+// document (verified when it was written).
+func signedOwners(owners keySet, recorded []string, ownerRole string, sigs []playlist.Signature) keySet {
+	signed := ownerSet(nil, ownerRole, sigs)
+	for _, k := range recorded {
+		signed[k] = struct{}{}
+	}
+	for k := range signed {
+		if _, ok := owners[k]; !ok {
+			delete(signed, k)
+		}
+	}
+	return signed
+}
+
+// sortedKeys returns the set's members in a stable order.
+func sortedKeys(s keySet) []string {
+	out := make([]string, 0, len(s))
+	for k := range s {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// requireOwnersRetained enforces the no-eviction half of the replace rule: every protected owner must
+// still be in the incoming owner set. Runs before signature verification because it needs none.
 func requireOwnersRetained(stored, incoming keySet) error {
 	var removed []string
 	for k := range stored {

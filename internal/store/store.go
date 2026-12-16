@@ -96,6 +96,10 @@ type PlaylistRecord struct {
 	Body      playlist.Playlist
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// SignedCurators are the curator keys recorded by earlier replaces as having signed the playlist
+	// (see migration 000012). Loaded only by GetPlaylist, the read every replace authorizes against;
+	// list reads leave it nil.
+	SignedCurators []string
 }
 
 // ChannelRecord is a stored DP-1 channels extension document.
@@ -269,7 +273,7 @@ type Store interface {
 	// on the answer, so a deployment that delivers no notifications pays nothing for recipient discovery.
 	// Membership is a derived index over channel documents and is not modified here. nil when the write
 	// did not apply.
-	UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, expectedUpdatedAt time.Time, reportListing bool) (listingChannels []uuid.UUID, err error)
+	UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, signedCurators []string, expectedUpdatedAt time.Time, reportListing bool) (listingChannels []uuid.UUID, err error)
 	// DeletePlaylist removes a playlist row, conditional on expectedUpdatedAt (see UpdatePlaylist).
 	//
 	// With reportListing, returns the distinct channel ids (sorted) that listed the playlist. They are

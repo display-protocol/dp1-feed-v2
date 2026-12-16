@@ -181,6 +181,47 @@ func TestIntegration_Ownership_OwnerSetGrowsWithConsent(t *testing.T) {
 	if got.Title != "v3" {
 		t.Fatalf("title after second-owner PUT: %q", got.Title)
 	}
+
+	// The first owner's signature is no longer on the stored document, but the row remembers it signed.
+	raw = doRaw(t, srv, http.MethodPut, "/api/v1/playlists/"+slug,
+		signedReplaceEnvelope(t, second.priv, "playlist", id.String(), slug, json.RawMessage(signWithAll(t, body("v4", secondKid), second))), http.StatusForbidden)
+	mustErrorContaining(t, raw, "forbidden", firstKid)
+}
+
+// TestIntegration_Ownership_UnsignedCuratorIsRemovable: a curator listed without ever signing keeps
+// authority but may be dropped; once it signs, it may not.
+func TestIntegration_Ownership_UnsignedCuratorIsRemovable(t *testing.T) {
+	srv := newIntegrationServer(t)
+
+	pub, pubKid := newSigner(t, playlist.RoleCurator)
+	artist, artistKid := newSigner(t, playlist.RoleCurator)
+	_, otherKid := newSigner(t, playlist.RoleCurator)
+	id := uuid.MustParse("0d0d0d0d-1111-4333-8444-555555555555")
+	const slug = "listed-unsigned"
+	body := func(title string, curatorKids ...string) []byte {
+		entities := make([]string, 0, len(curatorKids))
+		for _, k := range curatorKids {
+			entities = append(entities, `{"name":"Curator","key":"`+k+`"}`)
+		}
+		return []byte(`{"dpVersion":"1.1.0","id":"` + id.String() + `","slug":"` + slug + `","created":"2026-01-02T03:04:05Z",` +
+			`"curators":[` + strings.Join(entities, ",") + `],` +
+			`"items":[{"id":"0d0d0d0d-2222-4333-8444-555555555555","source":"https://cdn.example.com/a.html"}],` +
+			`"title":"` + title + `"}`)
+	}
+	put := func(by signer, doc []byte, wantStatus int) []byte {
+		return doRaw(t, srv, http.MethodPut, "/api/v1/playlists/"+slug,
+			signedReplaceEnvelope(t, by.priv, "playlist", id.String(), slug, json.RawMessage(signWithAll(t, doc, by))), wantStatus)
+	}
+
+	mustDoRaw(t, srv, http.MethodPost, "/api/v1/playlists",
+		json.RawMessage(signWithAll(t, body("v1", pubKid, artistKid, otherKid), pub)), http.StatusCreated)
+
+	put(pub, body("v2", pubKid, artistKid), http.StatusOK) // the never-signed "other" is removed
+	put(artist, body("v3", pubKid, artistKid), http.StatusOK)
+	put(pub, body("v4", pubKid, artistKid), http.StatusOK) // drops the artist's signature from the document
+
+	raw := put(pub, body("v5", pubKid), http.StatusForbidden)
+	mustErrorContaining(t, raw, "forbidden", artistKid)
 }
 
 // TestIntegration_Ownership_ChannelPublisherRole walks a channel through POST, PUT and DELETE over HTTP

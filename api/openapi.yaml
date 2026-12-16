@@ -29,7 +29,8 @@ info:
     role: a key listed in `curators` that signs only as `licensor`, `institution` or `agent` is not acting
     as the author. POST (create) is open to any document so signed. PUT (replace) and DELETE are
     owner-bound: the request must be signed, in the owner role, by a key in the *stored* document's owner
-    set. On replace a playlist's owner set may grow but never shrink, and every key being added must
+    set. On replace a playlist's owner set may grow; a declared curator that has never signed the playlist as
+    `curator` may be removed, one that has signed it may not. Every key being added must
     itself sign the document in the owner role; channels are strictly single-owner (`publisher` is a
     single entity), so their owner can never change or be joined. The feed always adds its own `feed` signature. There is no PATCH.
 
@@ -294,10 +295,12 @@ paths:
         plus an `authorization` intent bound to that document's `payloadHash`. Owner-bound: the document
         must carry a `curator`-role signature from a stored owner, and the identity (`id`, `slug`,
         `created`) must equal the stored resource's. The owner set may grow (each added curator must sign
-        the document as `curator`) but no stored owner may be dropped, and a stored document that declares
+        the document as `curator`). A declared curator that has never signed a stored version of the
+        playlist as `curator` may be dropped; one that has may not (an intent signature alone does not
+        count). A stored document that declares
         `curators` must keep declaring them. The intent must also be signed, as
         `curator`, by a stored owner and be fresh. 403 if the signer is not an owner acting as curator, an
-        owner was removed, or an added owner did not consent; 409 if the resource changed since it was
+        owner who had signed was removed, or an added owner did not consent; 409 if the resource changed since it was
         authorized.
 
         Every channel that lists this playlist changes its `ETag` and, when webhooks are configured,

@@ -422,7 +422,10 @@ func (e *impl) ReplacePlaylist(ctx context.Context, idOrSlug string, req *models
 	}
 	stored := ownerSet(storedDeclared, playlist.RoleCurator, rec.Body.Signatures)
 	incoming := ownerSet(incomingDeclared, playlist.RoleCurator, req.Signatures)
-	if err := requireOwnersRetained(stored, incoming); err != nil {
+	// Only owners who have signed are protected from removal; a declared key that never signed still
+	// authorizes (it is in stored) but may be dropped.
+	signed := signedOwners(stored, rec.SignedCurators, playlist.RoleCurator, rec.Body.Signatures)
+	if err := requireOwnersRetained(signed, incoming); err != nil {
 		return nil, err
 	}
 
@@ -455,14 +458,17 @@ func (e *impl) ReplacePlaylist(ctx context.Context, idOrSlug string, req *models
 
 	// 3) Feed co-signs the same bytes, validate, persist by stable UUID (never the caller-supplied slug:
 	// authorization was established for rec.ID). The store rebuilds playlist_item_index from items[].
-	signed, pl, err := e.signAndValidatePlaylist(req.Raw)
+	signedDoc, pl, err := e.signAndValidatePlaylist(req.Raw)
 	if err != nil {
 		return nil, err
 	}
+	// Record who has signed as of this version: the replaced document's signatures are about to be
+	// overwritten. The submitted signatures were verified above.
+	signedNow := signedOwners(incoming, sortedKeys(signed), playlist.RoleCurator, req.Signatures)
 	// Nothing to do when this is the document already stored (see unchanged.go): no write, no generation
 	// or ETag movement, and no channel.updated for the channels listing it. The stored record is returned
 	// so the response is the document a GET serves.
-	if e.sameDocumentIdentity(rec.Raw, signed) {
+	if e.sameDocumentIdentity(rec.Raw, signedDoc) {
 		return &store.PlaylistRecord{ID: rec.ID, Slug: rec.Slug, Raw: rec.Raw, Body: rec.Body}, nil
 	}
 	// Write by stable UUID and conditional on the updated_at observed when this request was authorized:
@@ -472,14 +478,14 @@ func (e *impl) ReplacePlaylist(ctx context.Context, idOrSlug string, req *models
 	var listing []uuid.UUID
 	write := func(mutationCtx context.Context) error {
 		var err error
-		listing, err = e.store.UpdatePlaylist(mutationCtx, rec.ID.String(), signed, rec.UpdatedAt, e.wantsListingChannels())
+		listing, err = e.store.UpdatePlaylist(mutationCtx, rec.ID.String(), signedDoc, sortedKeys(signedNow), rec.UpdatedAt, e.wantsListingChannels())
 		return err
 	}
 	if err := e.runPlaylistMutation(ctx, write); err != nil {
 		return nil, err
 	}
 	e.notifyListingChannels(ctx, listing)
-	return &store.PlaylistRecord{ID: rec.ID, Slug: rec.Slug, Raw: signed, Body: *pl}, nil
+	return &store.PlaylistRecord{ID: rec.ID, Slug: rec.Slug, Raw: signedDoc, Body: *pl}, nil
 }
 
 // runPlaylistMutation runs a playlist write that, with extensions enabled, is observable at every channel
