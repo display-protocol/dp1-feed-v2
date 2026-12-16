@@ -196,7 +196,10 @@ Three postures, by verb:
      later version that carries only another owner's signature does not make a signer removable. Versions
      overwritten before the feed recorded signers are not recoverable: for those playlists only the signers
      of the version stored at upgrade time are known. Where no declared curator has signed, any one of them
-     may remove the others. This is feed policy; DP-1 states no rule for who may edit or remove.
+     may remove the others. This is feed policy; DP-1 states no rule for who may edit or remove. Because `role` is
+     not covered by the signature (see **Accepted limit** above), a signature a declared curator made in
+     another role over the same document can be relabeled `curator` and resubmitted by an owner, which
+     makes that curator permanent. This is accepted: the worst case is a key that cannot be removed.
    - **Adding a co-owner to an undeclared playlist means declaring.** An undeclared document has exactly
      one owner, and a replacement with two owner-role signatures and no declaration is ambiguous
      (**`400`**). The owner adds a co-owner with a `PUT` that declares `curators` naming both keys, signed
