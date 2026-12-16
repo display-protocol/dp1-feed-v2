@@ -380,11 +380,22 @@ not an identity, and the feed does not index it.
 - `PUT /api/v1/profiles/{id}` — store a signer's Profile of `id`.
 - `GET /api/v1/profiles/{id}` — the default winner (below); `GET …/{id}?signer=<kid>` — that signer's.
 - `GET /api/v1/profiles/{id}/signers` — `[{kid, trust, updated}]`, default winner first.
+- `GET /api/v1/profiles?key=<did>` — the ids of the Profiles that key signed as itself (below).
 - `GET /api/v1/profiles/{did}` — **legacy alias**, read-only: the Profiles published before ids, served
   byte for byte from the old per-DID table (migration 000010), which nothing writes any more.
 
 No POST (the id in the path is the identity), no DELETE (withdrawal is undefined in `profile.md` §1.2), no
-list of ids, no filters. Not behind `extensions.enabled`: the Profile is core DP-1.
+list of all ids, no other filters. Not behind `extensions.enabled`: the Profile is core DP-1.
+
+**Lookup by key.** `GET /api/v1/profiles?key=<did>` answers "which ids did this key register?", so a
+returning person gets their existing `id` back instead of minting a second one. It returns
+`{"items":[{"id":"<uuid>"}],"hasMore":false}`, matching only **self-signed** rows: the key is the kid that
+signed as the Profile's own `entity.key`. A publisher-signed Profile is never returned, even when it names
+the key or its wallet. The key is compared as `signer` is. Zero, one or several ids can match (nothing
+stops a key from self-signing several); no match is `200` with empty `items`, and a missing or non-DID
+`key` is `400`. Order is earliest stored first, then `id`; at most **100** items, with `hasMore` set when
+more exist and no cursor (only the key's holder can create matching rows). The answer is this feed's own
+rows only; the legacy per-DID table has no `id` to return. Read a result with `…/{id}?signer=<key>`.
 
 **Id form.** `{id}` must be a UUID and is compared lower-cased (`profile.NormalizeID` in dp1-go); nothing
 else (no `urn:uuid:`, no braces, no slug). A path starting `did:` is the legacy alias on GET and `400` on

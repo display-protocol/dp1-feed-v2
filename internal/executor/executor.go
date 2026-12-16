@@ -89,6 +89,10 @@ type Executor interface {
 	// ListProfileSigners returns one entry per stored signer of the id, default winner first, or
 	// store.ErrNotFound when the id has no Profile.
 	ListProfileSigners(ctx context.Context, id string) ([]ProfileSigner, error)
+	// ListProfilesByKey returns the ids whose stored Profile the DID key signed as that Profile's own
+	// entity.key, earliest stored first, at most MaxProfilesByKey; hasMore reports that more exist. No
+	// match is an empty result, not an error. See profile.go.
+	ListProfilesByKey(ctx context.Context, key string) (items []KeyProfile, hasMore bool, err error)
 	// PutProfile stores raw, a signed DP-1 Profile, as the Profile of the id under the signer that made it
 	// acceptable (its own entity.key, or an allowlisted publisher), and newer than that signer's stored
 	// one (see profile.go). created reports an insert. The feed does not co-sign profiles; raw is stored

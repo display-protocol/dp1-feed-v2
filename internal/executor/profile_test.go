@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime"
 	"sort"
 	"strings"
@@ -72,6 +73,27 @@ func (s *profileStore) ListProfiles(_ context.Context, id string) ([]store.Profi
 		return a.SignerKid < b.SignerKid
 	})
 	return out, nil
+}
+
+// ListProfileIDsBySubject matches and orders as the pg store does.
+func (s *profileStore) ListProfileIDsBySubject(_ context.Context, kid string, limit int) ([]string, error) {
+	var rows []store.ProfileRecord
+	for _, r := range s.rows {
+		if r.SignerKid == kid && r.Trust == store.ProfileTrustSubject {
+			rows = append(rows, r)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].CreatedAt.Before(rows[j].CreatedAt)
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	var ids []string
+	for _, r := range rows[:min(limit, len(rows))] {
+		ids = append(ids, r.ID)
+	}
+	return ids, nil
 }
 
 func (s *profileStore) PutProfile(_ context.Context, rec *store.ProfileRecord, expected *time.Time, maxSubject int) (*store.ProfileRecord, error) {
@@ -353,6 +375,57 @@ func TestGetProfile_DefaultIsEarliestSelfSigned(t *testing.T) {
 	}
 	if _, err := e.ListProfileSigners(ctx, bobID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("signers of unknown id: %v", err)
+	}
+}
+
+// The lookup answers with what the key signed as itself: a publisher-signed Profile that names the key
+// is not the key holder's own statement and must not come back.
+func TestListProfilesByKey(t *testing.T) {
+	ctx := context.Background()
+	alice := newEthProfileSigner(t)
+	ff := newEd25519ProfileSigner(t)
+	st := newProfileStore()
+	e := profileExecutor(st, ff.did)
+
+	if items, more, err := e.ListProfilesByKey(ctx, alice.did); err != nil || items == nil || len(items) != 0 || more {
+		t.Fatalf("no match: %v %v %v", items, more, err)
+	}
+	put := func(id, key string, by profileSigner, role string) {
+		t.Helper()
+		raw := signedProfile(t, id, key, ts(-time.Hour), "n", map[string]profileSigner{role: by})
+		if _, _, err := e.PutProfile(ctx, id, raw); err != nil {
+			t.Fatalf("put %s: %v", id, err)
+		}
+	}
+	put(bobID, alice.did, alice, profile.RoleSubject)
+	put(aliceID, alice.did, alice, profile.RoleSubject)
+	put("00000000-0000-4000-8000-000000000001", alice.did, ff, profile.RolePublisher)
+
+	// A did:pkh address matches in any case; earliest stored first.
+	i := strings.LastIndexByte(alice.did, ':')
+	for _, key := range []string{alice.did, " " + alice.did[:i+1] + "0x" + strings.ToUpper(alice.did[i+3:]) + " "} {
+		items, more, err := e.ListProfilesByKey(ctx, key)
+		if err != nil || more || len(items) != 2 || items[0].ID != bobID || items[1].ID != aliceID {
+			t.Fatalf("%q: %v %v %v", key, items, more, err)
+		}
+	}
+	for _, key := range []string{"", "did:", aliceID, "0xabc"} {
+		if _, _, err := e.ListProfilesByKey(ctx, key); !errors.Is(err, executor.ErrInvalidProfileKey) {
+			t.Fatalf("%q: %v", key, err)
+		}
+	}
+}
+
+func TestListProfilesByKey_Bound(t *testing.T) {
+	const key = "did:key:zK"
+	st := newProfileStore()
+	for i := range executor.MaxProfilesByKey + 1 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		st.rows[rowKey(id, key)] = store.ProfileRecord{ID: id, SignerKid: key, Trust: store.ProfileTrustSubject}
+	}
+	items, more, err := profileExecutor(st).ListProfilesByKey(context.Background(), key)
+	if err != nil || !more || len(items) != executor.MaxProfilesByKey {
+		t.Fatalf("%d %v %v", len(items), more, err)
 	}
 }
 

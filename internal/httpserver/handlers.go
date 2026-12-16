@@ -403,6 +403,17 @@ func (h *Handler) GetProfile(c *gin.Context) {
 	writeBytesIndividualGET(c, rec.Raw)
 }
 
+// ListProfilesByKey GET /api/v1/profiles?key=<did>. The ids of the Profiles the key signed as itself.
+func (h *Handler) ListProfilesByKey(c *gin.Context) {
+	items, hasMore, err := h.Exec.ListProfilesByKey(c.Request.Context(), c.Query("key"))
+	if err != nil {
+		st, code, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, msg)
+		return
+	}
+	c.JSON(http.StatusOK, ListResponse[executor.KeyProfile]{Items: items, HasMore: hasMore})
+}
+
 // PutProfile PUT /api/v1/profiles/:id. The body is the bare signed Profile — no {document,
 // authorization} envelope: a profile's own "updated" orders versions, so it needs no signed intent (see
 // executor/profile.go). The bytes are not decoded into a request model here: profile.Accept validates

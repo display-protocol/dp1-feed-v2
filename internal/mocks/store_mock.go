@@ -15,9 +15,10 @@ import (
 	reflect "reflect"
 	time "time"
 
-	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
+
+	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
 // MockStore is a mock of Store interface.
@@ -282,6 +283,21 @@ func (m *MockStore) ListPlaylistsInChannel(ctx context.Context, idOrSlug string)
 func (mr *MockStoreMockRecorder) ListPlaylistsInChannel(ctx, idOrSlug any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPlaylistsInChannel", reflect.TypeOf((*MockStore)(nil).ListPlaylistsInChannel), ctx, idOrSlug)
+}
+
+// ListProfileIDsBySubject mocks base method.
+func (m *MockStore) ListProfileIDsBySubject(ctx context.Context, kid string, limit int) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListProfileIDsBySubject", ctx, kid, limit)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListProfileIDsBySubject indicates an expected call of ListProfileIDsBySubject.
+func (mr *MockStoreMockRecorder) ListProfileIDsBySubject(ctx, kid, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfileIDsBySubject", reflect.TypeOf((*MockStore)(nil).ListProfileIDsBySubject), ctx, kid, limit)
 }
 
 // ListProfiles mocks base method.
