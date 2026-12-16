@@ -93,6 +93,25 @@ func (s *Store) ListProfiles(ctx context.Context, id string) ([]store.ProfileRec
 	return out, nil
 }
 
+// ListProfileIDsBySubject implements store.Store.
+//
+// It matches signer_kid, not subject_key: on a subject-trust row the two name the same key, but rows
+// backfilled by 000011 carry subject_key as the body spelled it, while signer_kid is in the normal form
+// on every row. (id_norm, signer_kid) is the primary key, so an id appears once. Served by
+// idx_profiles_by_id_subject_signer (000013).
+func (s *Store) ListProfileIDsBySubject(ctx context.Context, kid string, limit int) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id_norm FROM profiles_by_id
+WHERE signer_kid = $1 AND signer_trust = 'subject' ORDER BY created_at ASC, id_norm ASC LIMIT $2`, kid, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list profiles by subject: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list profiles by subject: %w", err)
+	}
+	return ids, nil
+}
+
 // PutProfile implements store.Store.
 //
 // An update is one statement guarded by updated_at, so the executor's read-decide-write is safe without

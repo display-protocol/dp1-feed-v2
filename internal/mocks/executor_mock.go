@@ -13,12 +13,13 @@ import (
 	context "context"
 	reflect "reflect"
 
-	executor "github.com/display-protocol/dp1-feed-v2/internal/executor"
-	models "github.com/display-protocol/dp1-feed-v2/internal/models"
-	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 	playlist "github.com/display-protocol/dp1-go/playlist"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
+
+	executor "github.com/display-protocol/dp1-feed-v2/internal/executor"
+	models "github.com/display-protocol/dp1-feed-v2/internal/models"
+	store "github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
 // MockExecutor is a mock of Executor interface.
@@ -238,6 +239,22 @@ func (m *MockExecutor) ListProfileSigners(ctx context.Context, id string) ([]exe
 func (mr *MockExecutorMockRecorder) ListProfileSigners(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfileSigners", reflect.TypeOf((*MockExecutor)(nil).ListProfileSigners), ctx, id)
+}
+
+// ListProfilesByKey mocks base method.
+func (m *MockExecutor) ListProfilesByKey(ctx context.Context, key string) ([]executor.KeyProfile, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListProfilesByKey", ctx, key)
+	ret0, _ := ret[0].([]executor.KeyProfile)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ListProfilesByKey indicates an expected call of ListProfilesByKey.
+func (mr *MockExecutorMockRecorder) ListProfilesByKey(ctx, key any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProfilesByKey", reflect.TypeOf((*MockExecutor)(nil).ListProfilesByKey), ctx, key)
 }
 
 // PutProfile mocks base method.

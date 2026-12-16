@@ -47,6 +47,8 @@ var (
 	ErrInvalidProfileID = errors.New("profile id must be a UUID")
 	// ErrProfileLegacyReadOnly: a write or ?signer= aimed at the legacy DID route (400).
 	ErrProfileLegacyReadOnly = errors.New("a DID in the path is the read-only legacy route; use the profile's entity.id (a UUID)")
+	// ErrInvalidProfileKey: ?key= is missing or is not a DID (400).
+	ErrInvalidProfileKey = errors.New("key must be a DID (did:…)")
 	// ErrProfileSubjectMismatch: the profile's entity.id is not the id in the path (400).
 	ErrProfileSubjectMismatch = errors.New("profile entity.id does not match the profile id in the path")
 	// ErrProfileSignerNotAccepted: signatures verified, but none by the profile's own entity.key or by a
@@ -74,6 +76,16 @@ type ProfileSigner struct {
 	Updated string             `json:"updated"`
 }
 
+// MaxProfilesByKey bounds GET /api/v1/profiles?key=. There is no cursor: only the holder of a key can
+// create rows that match it, so a person who passes the bound did it to their own answer, and the
+// earliest-first order keeps the ids they registered first.
+const MaxProfilesByKey = 100
+
+// KeyProfile is one item of GET /api/v1/profiles?key=.
+type KeyProfile struct {
+	ID string `json:"id"`
+}
+
 // IsProfileForbiddenError reports whether err refuses a profile because of who signed it.
 func IsProfileForbiddenError(err error) bool {
 	return errors.Is(err, ErrProfileSignerNotAccepted)
@@ -86,7 +98,7 @@ func IsProfileConflictError(err error) bool {
 
 // IsProfileBadRequestError reports whether err refuses a profile request as malformed.
 func IsProfileBadRequestError(err error) bool {
-	return errors.Is(err, ErrInvalidProfileID) || errors.Is(err, ErrProfileLegacyReadOnly) || errors.Is(err, ErrProfileSubjectMismatch) ||
+	return errors.Is(err, ErrInvalidProfileID) || errors.Is(err, ErrInvalidProfileKey) || errors.Is(err, ErrProfileLegacyReadOnly) || errors.Is(err, ErrProfileSubjectMismatch) ||
 		errors.Is(err, ErrProfileNotAccepted)
 }
 
@@ -195,6 +207,29 @@ func (e *impl) ListProfileSigners(ctx context.Context, key string) ([]ProfileSig
 		out = append(out, ProfileSigner{Kid: r.SignerKid, Trust: r.Trust, Updated: upd})
 	}
 	return out, nil
+}
+
+// ListProfilesByKey implements Executor. Only subject-trust rows match: a publisher-signed Profile
+// that names the key or its wallet does not prove the holder wrote it.
+func (e *impl) ListProfilesByKey(ctx context.Context, key string) ([]KeyProfile, bool, error) {
+	key = strings.TrimSpace(key)
+	if !strings.HasPrefix(key, "did:") || len(key) == len("did:") {
+		return nil, false, ErrInvalidProfileKey
+	}
+	// One past the bound, to learn whether there is more.
+	ids, err := e.store.ListProfileIDsBySubject(ctx, NormalizeProfileKey(key), MaxProfilesByKey+1)
+	if err != nil {
+		return nil, false, err
+	}
+	hasMore := len(ids) > MaxProfilesByKey
+	if hasMore {
+		ids = ids[:MaxProfilesByKey]
+	}
+	out := make([]KeyProfile, 0, len(ids)) // never nil: items is [] on the wire
+	for _, id := range ids {
+		out = append(out, KeyProfile{ID: id})
+	}
+	return out, hasMore, nil
 }
 
 // profileEntityKey reads entity.key from raw the way profile.Accept decodes it, "" when absent or

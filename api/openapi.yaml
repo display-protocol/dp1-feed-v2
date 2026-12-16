@@ -652,6 +652,54 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/profiles:
+    get:
+      tags: [profiles]
+      summary: Find the profile ids a key signed as itself
+      description: |
+        The ids for which this feed stores a **self-signed** Profile made with `key`: a signature by
+        that DID, which is the Profile's own `entity.key`. Publisher-signed Profiles are never returned,
+        even when they name the key or its wallet. A `did:pkh:eip155` address is compared
+        case-insensitively, every other DID exactly.
+
+        Zero, one or several ids can match. Order is earliest stored first, then `id`. At most 100 are
+        returned; `hasMore` says more exist, and there is no cursor. Read one with
+        `GET /api/v1/profiles/{id}?signer=<key>` and verify it (profile.md §4.2): this answer is a
+        lookup, not a proof.
+      parameters:
+        - name: key
+          in: query
+          required: true
+          description: A DID, percent-encoded as any query value.
+          schema:
+            type: string
+          example: did:pkh:eip155:1:0xb9c5714089478a327f09197987f16f9e5d936e8a
+      responses:
+        '200':
+          description: The matching ids (possibly none)
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, hasMore]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id]
+                      properties:
+                        id:
+                          type: string
+                          format: uuid
+                  hasMore:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
   /api/v1/profiles/{id}:
     get:
       tags: [profiles]

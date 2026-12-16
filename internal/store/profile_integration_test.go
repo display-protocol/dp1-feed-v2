@@ -98,3 +98,39 @@ func TestProfileStore_SignersAndCap(t *testing.T) {
 		t.Fatalf("legacy table: %v", err)
 	}
 }
+
+// TestProfileStore_ListIDsBySubject pins the lookup by key: subject-trust rows of that kid only, earliest
+// stored first, bounded by limit.
+func TestProfileStore_ListIDsBySubject(t *testing.T) {
+	ctx := context.Background()
+	s := testProvider.NewStore()
+	t.Cleanup(func() { testProvider.Cleanup(t) })
+
+	const (
+		key    = "did:key:subject"
+		first  = "f226a1d8-f838-40e8-bcd7-420a58766c6d"
+		second = "3b1f0a52-6f0e-4a56-9d3c-0d3d6d3a1c11"
+		other  = "00000000-0000-4000-8000-000000000001"
+	)
+	for _, r := range []store.ProfileRecord{
+		{ID: first, SignerKid: key, Trust: store.ProfileTrustSubject},
+		{ID: second, SignerKid: key, Trust: store.ProfileTrustSubject},
+		{ID: other, SignerKid: "did:key:pub", SubjectKey: key, Trust: store.ProfileTrustPublisher},
+		{ID: first, SignerKid: "did:key:stranger", Trust: store.ProfileTrustSubject},
+	} {
+		r.Raw = []byte(`{}`)
+		if _, err := s.PutProfile(ctx, &r, nil, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, err := s.ListProfileIDsBySubject(ctx, key, 10)
+	if err != nil || len(ids) != 2 || ids[0] != first || ids[1] != second {
+		t.Fatalf("ids: %v %v", ids, err)
+	}
+	if ids, err := s.ListProfileIDsBySubject(ctx, key, 1); err != nil || len(ids) != 1 || ids[0] != first {
+		t.Fatalf("limit: %v %v", ids, err)
+	}
+	if ids, err := s.ListProfileIDsBySubject(ctx, "did:key:nobody", 10); err != nil || len(ids) != 0 {
+		t.Fatalf("nobody: %v %v", ids, err)
+	}
+}

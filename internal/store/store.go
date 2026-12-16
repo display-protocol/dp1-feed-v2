@@ -316,6 +316,9 @@ type Store interface {
 	// ListProfiles returns every row stored for id, ordered as the default read prefers them:
 	// publisher-trust rows first, then earliest created, then by kid. Empty when there is none.
 	ListProfiles(ctx context.Context, id string) ([]ProfileRecord, error)
+	// ListProfileIDsBySubject returns up to limit ids that hold a subject-trust row signed by kid
+	// (already normalized), earliest stored first, then by id. Publisher-signed rows are never matched.
+	ListProfileIDsBySubject(ctx context.Context, kid string, limit int) ([]string, error)
 	// PutProfile writes rec (ID, SubjectKey, Trust, SignerKid, Raw) at (rec.ID, rec.SignerKid) and returns
 	// the stored row. With expectedUpdatedAt nil it inserts and refuses with ErrConcurrentModification when
 	// the row already exists; otherwise it updates the row only if its updated_at still equals

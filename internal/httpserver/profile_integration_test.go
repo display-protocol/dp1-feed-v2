@@ -115,4 +115,15 @@ func TestIntegration_ProfileLifecycle(t *testing.T) {
 	if len(signers) != 2 || signers[0].Kid != ffKid || signers[0].Trust != "publisher" || signers[1].Kid != aliceKid || signers[1].Trust != "subject" || signers[1].Updated == "" {
 		t.Fatalf("signers: %+v", signers)
 	}
+
+	// Lookup by key: the id Alice signed herself; nothing for the publisher, which only signed for others.
+	rec = doRequest(t, srv, http.MethodGet, "/api/v1/profiles?key="+aliceKid, nil, nil, http.StatusOK)
+	if want := `{"items":[{"id":"` + id + `"}],"hasMore":false}`; rec.Body.String() != want {
+		t.Fatalf("by subject key: %s", rec.Body.String())
+	}
+	rec = doRequest(t, srv, http.MethodGet, "/api/v1/profiles?key="+ffKid, nil, nil, http.StatusOK)
+	if want := `{"items":[],"hasMore":false}`; rec.Body.String() != want {
+		t.Fatalf("by publisher key: %s", rec.Body.String())
+	}
+	doRequest(t, srv, http.MethodGet, "/api/v1/profiles", nil, nil, http.StatusBadRequest)
 }
