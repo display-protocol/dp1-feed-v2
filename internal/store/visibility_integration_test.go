@@ -363,7 +363,7 @@ func TestIntegration_Visibility_followsReplace(t *testing.T) {
 		{false, nil, true},
 	} {
 		raw := visibilityDoc(t, id, "toggle", itemID, "toggle", step.present, step.value)
-		if _, err := st.UpdatePlaylist(ctx, id, raw, plUpdatedAt(t, ctx, st, id), false); err != nil {
+		if _, err := st.UpdatePlaylist(ctx, id, raw, nil, plUpdatedAt(t, ctx, st, id), false); err != nil {
 			t.Fatalf("UpdatePlaylist(%s): %v", step.value, err)
 		}
 		if got := listed(); got != step.want {

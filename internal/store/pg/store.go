@@ -271,7 +271,7 @@ RETURNING created_at`
 func (s *Store) GetPlaylist(ctx context.Context, idOrSlug string) (*store.PlaylistRecord, error) {
 	var (
 		byID = `
-SELECT id, slug, body, created_at, updated_at
+SELECT id, slug, body, created_at, updated_at, signed_curators
 FROM playlists
 WHERE id = $1`
 
@@ -279,7 +279,7 @@ WHERE id = $1`
 		// GET, PUT and DELETE by slug, and a container's same-origin reference by slug URL — resolves
 		// through here, so an unlisted row answers exactly as a slug nobody holds.
 		bySlug = `
-SELECT id, slug, body, created_at, updated_at
+SELECT id, slug, body, created_at, updated_at, signed_curators
 FROM playlists
 WHERE slug = $1 AND ` + listedPlaylistSQL("")
 	)
@@ -294,7 +294,7 @@ WHERE slug = $1 AND ` + listedPlaylistSQL("")
 
 	var rec store.PlaylistRecord
 	var raw []byte
-	if err := row.Scan(&rec.ID, &rec.Slug, &raw, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+	if err := row.Scan(&rec.ID, &rec.Slug, &raw, &rec.CreatedAt, &rec.UpdatedAt, &rec.SignedCurators); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("%w", store.ErrNotFound)
 		}
@@ -1125,10 +1125,11 @@ func resolveDocumentID(ctx context.Context, q rowQuerier, table, idOrSlug string
 // Do not "fix" it with lockDocumentID — that would serialize every playlist replace against every ingest
 // that references it, for a race whose only effect is one redundant notification the other writer
 // already sends.
-func (s *Store) UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, expectedUpdatedAt time.Time, reportListing bool) ([]uuid.UUID, error) {
+func (s *Store) UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, signedCurators []string, expectedUpdatedAt time.Time, reportListing bool) ([]uuid.UUID, error) {
 	const (
 		updateByID = `UPDATE playlists
-SET body = $2::jsonb, slug = COALESCE(NULLIF($2::jsonb->>'slug', ''), slug)
+SET body = $2::jsonb, slug = COALESCE(NULLIF($2::jsonb->>'slug', ''), slug),
+    signed_curators = COALESCE($4::text[], '{}')
 WHERE id = $1 AND updated_at = $3 RETURNING created_at`
 		clearItemIndex = `DELETE FROM playlist_item_index WHERE playlist_id = $1`
 	)
@@ -1150,7 +1151,7 @@ WHERE id = $1 AND updated_at = $3 RETURNING created_at`
 	}
 
 	var playlistCreatedAt time.Time
-	err = tx.QueryRow(ctx, updateByID, rowID, bodyJSON, expectedUpdatedAt).Scan(&playlistCreatedAt)
+	err = tx.QueryRow(ctx, updateByID, rowID, bodyJSON, expectedUpdatedAt, signedCurators).Scan(&playlistCreatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, classifyConditionalWrite(ctx, tx, "playlists", rowID)

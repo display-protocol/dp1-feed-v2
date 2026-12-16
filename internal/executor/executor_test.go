@@ -1132,7 +1132,7 @@ func TestReplacePlaylist_success(t *testing.T) {
 		}),
 		mockDP1.EXPECT().ValidatePlaylistWithExtension(signed).Return(&parsed, nil),
 	)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	e := executor.New(mockStore, mockDP1, true, nil, "")
 	req := validCreateReq()
@@ -1183,7 +1183,7 @@ func TestReplacePlaylist_withSignatures_success(t *testing.T) {
 		mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil),
 		mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil),
 	)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	req := validCreateReq()
@@ -1306,7 +1306,7 @@ func TestReplacePlaylist_preservesItemDisplayAtWithCoreValidation(t *testing.T) 
 		mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil),
 		mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil),
 	)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
@@ -3005,7 +3005,7 @@ func TestReplacePlaylist_storeError(t *testing.T) {
 		mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil),
 		mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil),
 	)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("db down"))
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New("db down"))
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	if _, err := e.ReplacePlaylist(context.Background(), "keep-me", validCreateReq(), replaceIntent(models.IntentTargetPlaylist, id.String(), "test-playlist", testCuratorKid)); err == nil || !strings.Contains(err.Error(), "db down") {
@@ -3246,7 +3246,7 @@ func TestReplacePlaylist_forwardsAuthorizedGeneration(t *testing.T) {
 	mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil)
 	mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil)
 	// Exact value, not gomock.Any(): the write must be bound to the generation just authorized.
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), authorizedAt, gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), authorizedAt, gomock.Any()).Return(nil, nil)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	req := validCreateReq()
@@ -3272,7 +3272,7 @@ func TestReplacePlaylist_concurrentModification(t *testing.T) {
 	parsed := mustDecodePlaylist(t, signed)
 	mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil)
 	mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(nil, store.ErrConcurrentModification)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
@@ -3606,7 +3606,7 @@ func TestReplacePlaylist_addOwnerWithConsent(t *testing.T) {
 		mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil),
 		mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil),
 	)
-	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	const newOwner = "did:key:z6MkSecondCuratorXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 	e := executor.New(mockStore, mockDP1, false, nil, "")
@@ -3919,7 +3919,7 @@ func TestReplacePlaylist_declaredUndeclaredSwitch(t *testing.T) {
 				parsed := mustDecodePlaylist(t, signed)
 				mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).Return(signed, nil)
 				mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil)
-				mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
+				mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 			}
 
 			e := executor.New(mockStore, mockDP1, false, nil, "")

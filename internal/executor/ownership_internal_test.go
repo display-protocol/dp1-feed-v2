@@ -368,3 +368,12 @@ func TestRequireUnambiguousOwner(t *testing.T) {
 		})
 	}
 }
+
+func TestSignedOwners(t *testing.T) {
+	t.Parallel()
+	got := signedOwners(keys("A", "B", "C", "D"), []string{"B", "gone"}, playlist.RoleCurator,
+		[]playlist.Signature{sig("A", playlist.RoleCurator), sig("C", playlist.RoleLicensor), sig("X", playlist.RoleCurator)})
+	if strings.Join(sortedKeys(got), ",") != "A,B" {
+		t.Fatalf("got %v, want recorded and curator-role signers that are still owners", sortedKeys(got))
+	}
+}

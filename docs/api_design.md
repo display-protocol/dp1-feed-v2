@@ -168,14 +168,14 @@ Three postures, by verb:
    must already carry a UUID `id` (missing slug or item id → **`400` `bad_request`**). The owner set at
    creation is the resource's **owners**.
 
-2. **PUT (replace) — owner-bound, owner-monotone, replay-bound.** The body is a route-specific replace envelope
+2. **PUT (replace) — owner-bound, signed owners permanent, replay-bound.** The body is a route-specific replace envelope
    (**`PlaylistReplaceRequest`**, **`ChannelReplaceRequest`**): `{ "document": <full re-signed document>, "authorization": <signed intent> }`. Both halves
    are verified independently — one without the other authorizes nothing.
    - **Document:** **identity is immutable and validated, not substituted** — the submitted `id`, `slug`,
      and document `created` must **equal** the stored resource's, else **`400`** (`created` is compared as
-     an instant, since formatting may differ). For **playlists** the **owner set may grow but never shrink** (channels are strictly single-owner, see below): every stored
-     owner must still be in the incoming owner set (**`403` `forbidden`** otherwise — removal would let one
-     co-owner evict another), and **every key entering the owner set must sign the incoming document in the
+     an instant, since formatting may differ). For **playlists** (channels are strictly single-owner, see below) **an owner who has signed is permanent**: every stored
+     owner that has signed the playlist as `curator` must still be in the incoming owner set (**`403` `forbidden`**
+     otherwise — removal would let one co-owner evict another; see **Who can be removed** below), and **every key entering the owner set must sign the incoming document in the
      owner role** (**`403`** otherwise — that proves key possession and consent, so an owner cannot attribute
      the document to an arbitrary public key). **Once declared, always declared:** a document whose stored
      version declares `curators`/`publisher` may not omit it on `PUT` (**`403`**), so a document cannot
@@ -184,9 +184,19 @@ Three postures, by verb:
      one `publisher`-role signer; a second is **`400`**), so a channel's owner can never change or be
      joined; channel `curators` are attribution and may change
      freely. All signatures must cryptographically verify (**`400`**) and at least one must be an
-     authorizing signature from a **stored** owner (**`403`**). Membership is permanent once granted, and
+     authorizing signature from a **stored** owner (**`403`**). A signed owner is permanent, and
      a deleted id cannot be re-created, so key rotation is "add the new key" only; self-removal via the
      intent is the natural extension and is not built.
+   - **Who can be removed.** A declared playlist curator that has **never signed** the playlist in the
+     `curator` role may be removed by any stored owner — a publisher can list other people's keys without
+     their signature, and must be able to correct that list. Until removed, such a key is an owner like any
+     other: it may replace and delete, and the first time it signs a stored version it becomes permanent.
+     "Has signed" means a `curator`-role entry in the `signatures` of a version this feed stored; a
+     signature on the `authorization` intent alone does not count. The feed remembers it per playlist, so a
+     later version that carries only another owner's signature does not make a signer removable. Versions
+     overwritten before the feed recorded signers are not recoverable: for those playlists only the signers
+     of the version stored at upgrade time are known. Where no declared curator has signed, any one of them
+     may remove the others. This is feed policy; DP-1 states no rule for who may edit or remove.
    - **Adding a co-owner to an undeclared playlist means declaring.** An undeclared document has exactly
      one owner, and a replacement with two owner-role signatures and no declaration is ambiguous
      (**`400`**). The owner adds a co-owner with a `PUT` that declares `curators` naming both keys, signed
@@ -577,7 +587,7 @@ reference is stored from its own signed bytes, so its visibility applies from th
 
 - **POST** — create (open); body must carry an owner-role signature from one of its owners (see Authentication).
 - **GET** — fetch one or list.
-- **PUT** — on profiles, create-or-replace keyed by (id, signer) (see Profiles). On playlists and channels, full replacement of the document body; owner-bound; a playlist's declared owners may be added but never removed, while a channel's single owner cannot change (see Authentication).
+- **PUT** — on profiles, create-or-replace keyed by (id, signer) (see Profiles). On playlists and channels, full replacement of the document body; owner-bound; a playlist's declared owners may be added, and removed only if they never signed it, while a channel's single owner cannot change (see Authentication).
 - **DELETE** — remove resource (membership tables follow DB CASCADE rules); body is a route-specific signed delete-intent.
 - **PATCH** — not supported. A partial update is merged server-side, so no client signature can cover the result; edit by submitting a fully re-signed **PUT**.
 

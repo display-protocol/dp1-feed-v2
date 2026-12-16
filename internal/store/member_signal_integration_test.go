@@ -56,7 +56,7 @@ func memberChannel(t *testing.T, ctx context.Context, st store.Store, id uuid.UU
 func replacePlaylist(t *testing.T, ctx context.Context, st store.Store, id uuid.UUID, title string) []uuid.UUID {
 	t.Helper()
 	pl := playlist.Playlist{DPVersion: "1.1.0", Title: title, Items: []playlist.PlaylistItem{{ID: uuid.New().String(), Source: "https://" + title}}}
-	listing, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), plUpdatedAt(t, ctx, st, id.String()), true)
+	listing, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), nil, plUpdatedAt(t, ctx, st, id.String()), true)
 	if err != nil {
 		t.Fatalf("UpdatePlaylist %s: %v", id, err)
 	}
@@ -191,7 +191,7 @@ func TestIntegration_UpdatePlaylist_returnsListingChannels(t *testing.T) {
 	// A refused write reports nothing: the caller must not notify for a change that did not happen.
 	pl := playlist.Playlist{DPVersion: "1.1.0", Title: "stale", Items: []playlist.PlaylistItem{{ID: uuid.New().String(), Source: "https://stale"}}}
 	stale := plUpdatedAt(t, ctx, st, a.String()).Add(-time.Microsecond)
-	listing, err := st.UpdatePlaylist(ctx, a.String(), rawDoc(t, &pl), stale, true)
+	listing, err := st.UpdatePlaylist(ctx, a.String(), rawDoc(t, &pl), nil, stale, true)
 	if !errors.Is(err, store.ErrConcurrentModification) || listing != nil {
 		t.Fatalf("stale UpdatePlaylist = (%v, %v), want (nil, ErrConcurrentModification)", listing, err)
 	}
@@ -243,7 +243,7 @@ func TestIntegration_PlaylistWrites_reportListingFalse_skipsCapture(t *testing.T
 	a := ids[0]
 
 	pl := playlist.Playlist{DPVersion: "1.1.0", Title: "a-v2", Items: []playlist.PlaylistItem{{ID: uuid.New().String(), Source: "https://a-v2"}}}
-	listing, err := st.UpdatePlaylist(ctx, a.String(), rawDoc(t, &pl), plUpdatedAt(t, ctx, st, a.String()), false)
+	listing, err := st.UpdatePlaylist(ctx, a.String(), rawDoc(t, &pl), nil, plUpdatedAt(t, ctx, st, a.String()), false)
 	if err != nil || listing != nil {
 		t.Fatalf("UpdatePlaylist without reportListing = (%v, %v), want (nil, nil)", listing, err)
 	}

@@ -343,16 +343,16 @@ func (mr *MockStoreMockRecorder) UpdateChannel(ctx, idOrSlug, in, expectedUpdate
 }
 
 // UpdatePlaylist mocks base method.
-func (m *MockStore) UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, expectedUpdatedAt time.Time, reportListing bool) ([]uuid.UUID, error) {
+func (m *MockStore) UpdatePlaylist(ctx context.Context, idOrSlug string, raw json.RawMessage, signedCurators []string, expectedUpdatedAt time.Time, reportListing bool) ([]uuid.UUID, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UpdatePlaylist", ctx, idOrSlug, raw, expectedUpdatedAt, reportListing)
+	ret := m.ctrl.Call(m, "UpdatePlaylist", ctx, idOrSlug, raw, signedCurators, expectedUpdatedAt, reportListing)
 	ret0, _ := ret[0].([]uuid.UUID)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UpdatePlaylist indicates an expected call of UpdatePlaylist.
-func (mr *MockStoreMockRecorder) UpdatePlaylist(ctx, idOrSlug, raw, expectedUpdatedAt, reportListing any) *gomock.Call {
+func (mr *MockStoreMockRecorder) UpdatePlaylist(ctx, idOrSlug, raw, signedCurators, expectedUpdatedAt, reportListing any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdatePlaylist", reflect.TypeOf((*MockStore)(nil).UpdatePlaylist), ctx, idOrSlug, raw, expectedUpdatedAt, reportListing)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdatePlaylist", reflect.TypeOf((*MockStore)(nil).UpdatePlaylist), ctx, idOrSlug, raw, signedCurators, expectedUpdatedAt, reportListing)
 }

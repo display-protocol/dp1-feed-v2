@@ -68,7 +68,7 @@ Client → HTTP → dp1-feed-v2 → PostgreSQL
 - **Engine:** PostgreSQL via `pgx`.
 - **Documents:** JSONB columns for playlist and channel bodies (flexible schema-aligned storage with validated write path).
 - **Relationships:** junction tables (e.g. channel membership); appropriate indexes for id, slug, and key pagination patterns.
-- **Migrations:** `golang-migrate` (SQL under `db/migrations/`). `updated_at` on the document tables is trigger-maintained and strictly increasing per row (000008); it is the generation token for conditional replace/delete and for membership-ordered list cursors. The `curator` / `publisher` list filters query `body` directly through expression indexes (000009); each index expression must stay textually identical to its predicate in `internal/store/pg/store.go`, which `TestIntegration_Migration000009_attributionFilterIndexes` pins.
+- **Migrations:** `golang-migrate` (SQL under `db/migrations/`). `updated_at` on the document tables is trigger-maintained and strictly increasing per row (000008); it is the generation token for conditional replace/delete and for membership-ordered list cursors. The `curator` / `publisher` list filters query `body` directly through expression indexes (000009); each index expression must stay textually identical to its predicate in `internal/store/pg/store.go`, which `TestIntegration_Migration000009_attributionFilterIndexes` pins. `playlists.signed_curators` (000012) records the curator keys that have signed a playlist, because a replace stores only the latest submission's signatures and a signed owner can never be removed; only the by-id/slug read loads it and only a replace writes it.
 - **Playlist visibility:** directories (the unfiltered and curator-filtered playlist lists, the unscoped item list, the item reverse lookup) and slug resolution apply one predicate over the stored `body`, `listedPlaylistSQL` in `internal/store/pg/store.go`: listed only when `visibility` is absent or exactly `public`. No column or index backs it and no write path maintains it, so a replace changes the listing in the same commit. Lookups by UUID and container membership reads do not apply it. See `docs/api_design.md`, Playlist visibility.
 - **Timekeeping:** `updated_at` maintained with database triggers where applicable.
 
@@ -111,7 +111,7 @@ GET /api/v1/playlists/:id
 
 ## Authentication
 
-- **Writes:** signatures only — there is no API key. `RequireSignatures` rejects any POST/PUT/DELETE whose body lacks a `signatures[]` array; the executor verifies authenticity and ownership (create open; replace/delete owner-bound; a playlist's owners may be added on replace but never removed; channels are single-owner). DELETE carries a signed delete-intent body.
+- **Writes:** signatures only — there is no API key. `RequireSignatures` rejects any POST/PUT/DELETE whose body lacks a `signatures[]` array; the executor verifies authenticity and ownership (create open; replace/delete owner-bound; a playlist's owners may be added on replace; a declared curator that never signed may be removed, one that has signed may not; channels are single-owner). DELETE carries a signed delete-intent body.
 - **Reads:** public unless restricted by deployment.
 - **Cryptographic signatures:** Ed25519 (v1.1+ multisig) via `dp1svc`; documents carry curator/publisher and feed-operator proof, not end-user OAuth.
 

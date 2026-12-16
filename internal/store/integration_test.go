@@ -171,7 +171,7 @@ func TestIntegration_PlaylistCRUD_and_List(t *testing.T) {
 			{ID: updatedItemID.String(), Source: "https://y"},
 		},
 	}
-	if _, err := st.UpdatePlaylist(ctx, slug, rawDoc(t, &plUpdated), plUpdatedAt(t, ctx, st, slug), false); err != nil {
+	if _, err := st.UpdatePlaylist(ctx, slug, rawDoc(t, &plUpdated), nil, plUpdatedAt(t, ctx, st, slug), false); err != nil {
 		t.Fatalf("UpdatePlaylist: %v", err)
 	}
 	after, _ := st.GetPlaylist(ctx, id.String())
@@ -661,7 +661,7 @@ func TestIntegration_UpdatePlaylist_notFound(t *testing.T) {
 	st := newStore(t)
 	// Missing id/slug → ErrNotFound, no partial write.
 	empty := playlist.Playlist{}
-	_, err := st.UpdatePlaylist(context.Background(), uuid.New().String(), rawDoc(t, &empty), time.Time{}, false)
+	_, err := st.UpdatePlaylist(context.Background(), uuid.New().String(), rawDoc(t, &empty), nil, time.Time{}, false)
 	if err == nil || !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("got %v", err)
 	}
@@ -1544,7 +1544,7 @@ func TestIntegration_ConditionalWrite_staleUpdatedAt(t *testing.T) {
 
 	// A concurrent write lands, moving updated_at forward.
 	pl.Title = "v2"
-	if _, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), stale, false); err != nil {
+	if _, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), nil, stale, false); err != nil {
 		t.Fatalf("first UpdatePlaylist: %v", err)
 	}
 	fresh := plUpdatedAt(t, ctx, st, id.String())
@@ -1554,7 +1554,7 @@ func TestIntegration_ConditionalWrite_staleUpdatedAt(t *testing.T) {
 
 	// The stale-expectation update must be refused, and must not have modified the row.
 	pl.Title = "clobber"
-	_, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), stale, false)
+	_, err := st.UpdatePlaylist(ctx, id.String(), rawDoc(t, &pl), nil, stale, false)
 	if !errors.Is(err, store.ErrConcurrentModification) {
 		t.Fatalf("stale UpdatePlaylist: want ErrConcurrentModification, got %v", err)
 	}
