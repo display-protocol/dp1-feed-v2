@@ -11,9 +11,9 @@ package mocks
 
 import (
 	context "context"
+	json "encoding/json"
 	reflect "reflect"
 
-	playlist "github.com/display-protocol/dp1-go/playlist"
 	uuid "github.com/google/uuid"
 	gomock "go.uber.org/mock/gomock"
 
@@ -149,10 +149,10 @@ func (mr *MockExecutorMockRecorder) GetPlaylist(ctx, idOrSlug any) *gomock.Call 
 }
 
 // GetPlaylistItem mocks base method.
-func (m *MockExecutor) GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (*playlist.PlaylistItem, error) {
+func (m *MockExecutor) GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (json.RawMessage, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetPlaylistItem", ctx, itemID)
-	ret0, _ := ret[0].(*playlist.PlaylistItem)
+	ret0, _ := ret[0].(json.RawMessage)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -195,10 +195,10 @@ func (mr *MockExecutorMockRecorder) ListChannels(ctx, limit, cursor, sort, curat
 }
 
 // ListPlaylistItems mocks base method.
-func (m *MockExecutor) ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]playlist.PlaylistItem, string, error) {
+func (m *MockExecutor) ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]json.RawMessage, string, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "ListPlaylistItems", ctx, limit, cursor, sort, channelFilter)
-	ret0, _ := ret[0].([]playlist.PlaylistItem)
+	ret0, _ := ret[0].([]json.RawMessage)
 	ret1, _ := ret[1].(string)
 	ret2, _ := ret[2].(error)
 	return ret0, ret1, ret2

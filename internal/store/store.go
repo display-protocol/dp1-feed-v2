@@ -164,7 +164,11 @@ type PlaylistItemRecord struct {
 	ItemID     uuid.UUID
 	PlaylistID uuid.UUID
 	Position   int
-	Item       playlist.PlaylistItem
+	// Item is the items[] element exactly as the index holds it (jsonb). It is never decoded into
+	// playlist.PlaylistItem: a re-marshal drops members the pinned dp1-go does not model and
+	// present-but-empty ones, and a later dp1-go that types a member more strictly would turn a
+	// stored row into a 500 (#36).
+	Item json.RawMessage
 }
 
 // ListPlaylistsParams filters list results. It is shared by ListPlaylists and ListChannels; each

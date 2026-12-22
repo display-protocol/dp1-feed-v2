@@ -160,7 +160,7 @@ func TestIntegration_PlaylistCRUD_and_List(t *testing.T) {
 		t.Fatalf("expected position 0, got %d", items[0].Position)
 	}
 	wantItem := playlist.PlaylistItem{ID: itemID.String(), Source: "https://x"}
-	assertDeepEqual(t, "item body after create", wantItem, items[0].Item)
+	assertDeepEqual(t, "item body after create", wantItem, itemOf(t, items[0].Item))
 
 	// Replace body and rebuild index (old items replaced, not merged).
 	updatedItemID := uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
@@ -189,7 +189,7 @@ func TestIntegration_PlaylistCRUD_and_List(t *testing.T) {
 		t.Fatalf("item_id after update: %v", itemsAfterUpdate[0].ItemID)
 	}
 	wantAfterItem := playlist.PlaylistItem{ID: updatedItemID.String(), Source: "https://y"}
-	assertDeepEqual(t, "item body after update", wantAfterItem, itemsAfterUpdate[0].Item)
+	assertDeepEqual(t, "item body after update", wantAfterItem, itemOf(t, itemsAfterUpdate[0].Item))
 
 	// List includes our playlist with default asc sort (single row in fresh DB).
 	recs, _, err := st.ListPlaylists(ctx, &store.ListPlaylistsParams{
@@ -447,8 +447,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if all[1].Position != 1 {
 			t.Fatalf("second item position: want 1, got %d", all[1].Position)
 		}
-		if all[0].Item.Title != "Item One" || all[0].Item.Source != "https://one" {
-			t.Fatalf("first item content: %+v", all[0].Item)
+		if itemOf(t, all[0].Item).Title != "Item One" || itemOf(t, all[0].Item).Source != "https://one" {
+			t.Fatalf("first item content: %s", all[0].Item)
 		}
 	})
 
@@ -542,14 +542,14 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if one.Position != 1 {
 			t.Fatalf("Position: want 1, got %d", one.Position)
 		}
-		if one.Item.Source != "https://two" {
-			t.Fatalf("Source: want https://two, got %s", one.Item.Source)
+		if itemOf(t, one.Item).Source != "https://two" {
+			t.Fatalf("Source: want https://two, got %s", itemOf(t, one.Item).Source)
 		}
-		if one.Item.Title != "Item Two" {
-			t.Fatalf("Title: want Item Two, got %s", one.Item.Title)
+		if itemOf(t, one.Item).Title != "Item Two" {
+			t.Fatalf("Title: want Item Two, got %s", itemOf(t, one.Item).Title)
 		}
-		if one.Item.ID != iid2.String() {
-			t.Fatalf("Item.ID: want %s, got %s", iid2.String(), one.Item.ID)
+		if itemOf(t, one.Item).ID != iid2.String() {
+			t.Fatalf("Item.ID: want %s, got %s", iid2.String(), itemOf(t, one.Item).ID)
 		}
 	})
 
@@ -645,14 +645,14 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if rec.Position != 0 {
 			t.Errorf("Position: want 0 (first in pl3), got %d", rec.Position)
 		}
-		if rec.Item.ID != iid4.String() {
-			t.Errorf("Item.ID: want %s, got %s", iid4.String(), rec.Item.ID)
+		if itemOf(t, rec.Item).ID != iid4.String() {
+			t.Errorf("Item.ID: want %s, got %s", iid4.String(), itemOf(t, rec.Item).ID)
 		}
-		if rec.Item.Source != "https://four" {
-			t.Errorf("Item.Source: want https://four, got %s", rec.Item.Source)
+		if itemOf(t, rec.Item).Source != "https://four" {
+			t.Errorf("Item.Source: want https://four, got %s", itemOf(t, rec.Item).Source)
 		}
-		if rec.Item.Title != "Item Four" {
-			t.Errorf("Item.Title: want Item Four, got %s", rec.Item.Title)
+		if itemOf(t, rec.Item).Title != "Item Four" {
+			t.Errorf("Item.Title: want Item Four, got %s", itemOf(t, rec.Item).Title)
 		}
 	})
 }
@@ -2081,5 +2081,54 @@ func TestIntegration_ListPlaylists_membershipCursorRefusedAfterReplace(t *testin
 	np2, ncur2, err := st.ListPlaylists(ctx, &store.ListPlaylistsParams{Limit: 2, Cursor: ncur, Sort: store.SortAsc, ChannelFilter: chID.String()})
 	if err != nil || ncur2 != "" || len(np2) != 2 || np2[0].ID != ids[1] || np2[1].ID != ids[0] {
 		t.Fatalf("new page 2: %d rows, cursor %q, err %v", len(np2), ncur2, err)
+	}
+}
+
+// itemOf decodes an index row's stored item bytes for assertions.
+func itemOf(t *testing.T, raw json.RawMessage) playlist.PlaylistItem {
+	t.Helper()
+	var it playlist.PlaylistItem
+	if err := json.Unmarshal(raw, &it); err != nil {
+		t.Fatalf("decode item %s: %v", raw, err)
+	}
+	return it
+}
+
+// Ingested documents are stored as fetched, and core DP-1 tolerates members no dp1-go struct holds.
+// The item index must hand them back: decoding into playlist.PlaylistItem would drop them, along with
+// present-but-empty members.
+func TestIntegration_PlaylistItem_returnedAsStored(t *testing.T) {
+	ctx := context.Background()
+	st := testProvider.NewStore()
+	t.Cleanup(func() { testProvider.Cleanup(t) })
+
+	const itemID = "abababab-1111-4222-8333-444444444444"
+	item := `{"id": "` + itemID + `", "title": "", "source": "https://x", "unmodelled": {"a": [1]}}`
+	raw := json.RawMessage(`{"dpVersion":"1.1.0","title":"t","items":[` + item + `]}`)
+	if err := st.CreatePlaylist(ctx, uuid.New(), "as-stored", raw); err != nil {
+		t.Fatal(err)
+	}
+
+	one, err := st.GetPlaylistItem(ctx, uuid.MustParse(itemID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, _, err := st.ListPlaylistItems(ctx, &store.ListPlaylistItemsParams{Limit: 10, Sort: store.SortAsc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 {
+		t.Fatalf("want 1 item, got %d", len(listed))
+	}
+	var want any
+	if err := json.Unmarshal([]byte(item), &want); err != nil {
+		t.Fatal(err)
+	}
+	for label, got := range map[string]json.RawMessage{"by id": one.Item, "list": listed[0].Item} {
+		var g any
+		if err := json.Unmarshal(got, &g); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		assertDeepEqual(t, label, want, g)
 	}
 }

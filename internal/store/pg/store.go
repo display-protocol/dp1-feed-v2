@@ -429,11 +429,7 @@ ORDER BY i.position`
 		if err := rows.Scan(&rec.ItemID, &rec.PlaylistID, &rec.Position, &raw); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
-		it, err := utils.DecodeJSONB[playlist.PlaylistItem](raw, "playlist item")
-		if err != nil {
-			return nil, err
-		}
-		rec.Item = it
+		rec.Item = raw
 		out = append(out, rec)
 	}
 	return out, rows.Err()
@@ -534,11 +530,7 @@ LIMIT $1`, filterSQL, cursorSQL, order, order, order)
 		if err := rows.Scan(&rec.ItemID, &rec.PlaylistID, &rec.Position, &raw, &plCreated); err != nil {
 			return nil, "", fmt.Errorf("scan: %w", err)
 		}
-		it, err := utils.DecodeJSONB[playlist.PlaylistItem](raw, "playlist item")
-		if err != nil {
-			return nil, "", err
-		}
-		rec.Item = it
+		rec.Item = raw
 		buf = append(buf, rowWithCursor{rec: rec, plCreated: plCreated})
 	}
 	if err := rows.Err(); err != nil {
@@ -583,11 +575,7 @@ LIMIT 1`
 		}
 		return nil, fmt.Errorf("get playlist item: %w", err)
 	}
-	it, err := utils.DecodeJSONB[playlist.PlaylistItem](raw, "playlist item")
-	if err != nil {
-		return nil, err
-	}
-	rec.Item = it
+	rec.Item = raw
 	return &rec, nil
 }
 

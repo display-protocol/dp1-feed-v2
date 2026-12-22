@@ -626,7 +626,7 @@ func TestListPlaylistItems(t *testing.T) {
 			setupMock: func(m *mocks.MockExecutor) {
 				m.EXPECT().
 					ListPlaylistItems(gomock.Any(), 100, "", store.SortAsc, "").
-					Return([]playlist.PlaylistItem{{ID: "item1"}}, "", nil)
+					Return([]json.RawMessage{json.RawMessage(`{"id":"item1"}`)}, "", nil)
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, body []byte) {
@@ -641,7 +641,7 @@ func TestListPlaylistItems(t *testing.T) {
 			setupMock: func(m *mocks.MockExecutor) {
 				m.EXPECT().
 					ListPlaylistItems(gomock.Any(), 100, "", store.SortAsc, "my-channel").
-					Return([]playlist.PlaylistItem{}, "", nil)
+					Return([]json.RawMessage{}, "", nil)
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, body []byte) {
@@ -691,7 +691,7 @@ func TestListPlaylistItems(t *testing.T) {
 			setupMock: func(m *mocks.MockExecutor) {
 				m.EXPECT().
 					ListPlaylistItems(gomock.Any(), 100, "", store.SortAsc, "").
-					Return([]playlist.PlaylistItem{}, "", nil)
+					Return([]json.RawMessage{}, "", nil)
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, body []byte) {
@@ -754,7 +754,7 @@ func TestGetPlaylistItem(t *testing.T) {
 			setupMock: func(m *mocks.MockExecutor) {
 				m.EXPECT().
 					GetPlaylistItem(gomock.Any(), itemID).
-					Return(&playlist.PlaylistItem{ID: "test-item"}, nil)
+					Return(json.RawMessage(`{"id":"test-item"}`), nil)
 			},
 			expectedStatus: http.StatusOK,
 			checkResponse: func(t *testing.T, body []byte) {

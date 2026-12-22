@@ -196,7 +196,7 @@ func (h *Handler) ListPlaylistItems(c *gin.Context) {
 		writeError(c.Writer, st, code, msg)
 		return
 	}
-	c.JSON(http.StatusOK, NewListResponse(items, next))
+	writeDocumentList(c, items, next)
 }
 
 // GetPlaylistItem GET /api/v1/playlist-items/:id.
@@ -213,16 +213,12 @@ func (h *Handler) GetPlaylistItem(c *gin.Context) {
 		writeError(c.Writer, st, code, msg)
 		return
 	}
-	if body == nil {
-		h.Log.Error("get playlist item: nil body")
+	if len(body) == 0 {
+		h.Log.Error("get playlist item: empty body")
 		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
 		return
 	}
-	if err := writeJSONIndividualGET(c, body); err != nil {
-		h.Log.Error("get playlist item: marshal response", zap.Error(err))
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "response encoding failed")
-		return
-	}
+	writeBytesIndividualGET(c, body)
 }
 
 // ReplacePlaylist PUT /api/v1/playlists/:id.

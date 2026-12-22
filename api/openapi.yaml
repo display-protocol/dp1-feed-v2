@@ -1159,6 +1159,18 @@ components:
             colon are not accepted by that extension validator. Stored as item metadata; this feed does
             not compute playback eligibility.
           example: "2026-07-21T00:00:00"
+        renditions:
+          description: >-
+            Alternative renditions of the work `source` presents, such as an HLS stream, in the
+            producer's order of preference (Playlist Extension §3.9). `source` stays required and is
+            the default. With playlist extension validation enabled it must be a non-empty array of
+            Rendition objects, else 400; with extensions off the core schema does not describe it and
+            whatever was sent is stored and returned unchecked, which is why no `type` is declared.
+            The feed does not fetch or choose a rendition. A rendition may carry further members, as
+            the DP-1 schema permits.
+          example:
+            - uri: "https://cdn.example.com/work.m3u8"
+              mediaType: "application/vnd.apple.mpegurl"
         inlineManifest:
           description: >-
             Optional complete DP-1 Ref Manifest carried on the item instead of behind `ref` (Playlist
@@ -1256,6 +1268,10 @@ components:
             Optional ISO 8601 datetime for Playlist Extension displayAt scheduling (§3.5.2).
             Under playlist extension validation, same accepted forms as PlaylistItemInput.displayAt.
           example: "2026-07-21T00:00:00"
+        renditions:
+          description: >-
+            Alternative renditions (Playlist Extension §3.9); same handling as
+            PlaylistItemInput.renditions. Returned as stored on every route.
         inlineManifest:
           description: >-
             Optional complete DP-1 Ref Manifest carried on the item (Playlist Extension §3.6).
@@ -1272,10 +1288,9 @@ components:
         provenance:
           type: object
           description: >-
-            Provenance block. In `items[]` of a playlist document it is served as stored. The
-            `/api/v1/playlist-items` routes (list and by id) re-encode it: there `contract.seriesId` is
-            a JSON integer when it is at most 2^53-1, and a decimal string only above that or when the
-            digits have a leading zero, whichever form the document used (DP-1 core §6).
+            Provenance block, served as stored, both in `items[]` of a playlist document and on the
+            `/api/v1/playlist-items` routes: `contract.seriesId` keeps the form the document used, a
+            JSON integer or a decimal string (DP-1 core §6).
             `contract.chainId` and `dependencies[].chainId` (DP-1 core v1.2.0 §6, a CAIP-2 chain id
             such as `eip155:8453`) are served wherever the document carries them; an `evm` contract
             without one has an unspecified network, never Ethereum mainnet.
@@ -1729,6 +1744,13 @@ components:
       properties:
         name:
           type: string
+          description: Full name. Also what is displayed when `alias` is absent.
+        alias:
+          type: string
+          description: >-
+            Display name: the name the person or organization goes by (DP-1 Ref Manifest §4.2).
+            Display `alias`, else `name`, else `key`. A label, never an identity. When present it is a
+            non-empty string wherever an extension schema validates the entity.
         key:
           type: string
           description: >-

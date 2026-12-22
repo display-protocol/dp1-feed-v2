@@ -3,27 +3,15 @@ package httpserver
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
-// writeJSONIndividualGET JSON-encodes body and serves it via writeBytesIndividualGET.
-// Intended for single-resource GET handlers only (not list GETs).
-func writeJSONIndividualGET(c *gin.Context, body any) error {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	writeBytesIndividualGET(c, b)
-	return nil
-}
-
 // writeBytesIndividualGET serves b unchanged, sets a strong ETag over those exact UTF-8 bytes (quoted
 // SHA-256 hex digest), and returns 304 Not Modified with an empty body when If-None-Match matches.
-// Documents are served from their stored bytes (see writeDocument), so the ETag is over what the
+// For single-resource GETs only (not list GETs). Documents are served from their stored bytes (see writeDocument), so the ETag is over what the
 // client receives and any other representation of the same document would be a different tag.
 func writeBytesIndividualGET(c *gin.Context, b []byte) {
 	serveIndividualGET(c, b, strongETagFromJSONBytes(b))
