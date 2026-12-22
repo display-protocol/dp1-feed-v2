@@ -3,7 +3,7 @@ module github.com/display-protocol/dp1-feed-v2
 go 1.25.0
 
 require (
-	github.com/display-protocol/dp1-go v0.12.1-0.20261222043949-41e935a5e1e2
+	github.com/display-protocol/dp1-go v0.12.1-0.20261222045238-5bfccaa65124
 	github.com/ethereum/go-ethereum v1.17.2
 	github.com/gin-contrib/cors v1.7.7
 	github.com/gin-gonic/gin v1.12.0
