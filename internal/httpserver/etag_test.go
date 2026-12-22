@@ -70,7 +70,7 @@ func TestIfNoneMatchNotModified(t *testing.T) {
 	})
 }
 
-func TestWriteJSONIndividualGET_NotModified(t *testing.T) {
+func TestWriteBytesIndividualGET_NotModified(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	type doc struct {
 		X int `json:"x"`
@@ -86,8 +86,7 @@ func TestWriteJSONIndividualGET_NotModified(t *testing.T) {
 	req.Header.Set("If-None-Match", wantETag)
 	c.Request = req
 
-	err = writeJSONIndividualGET(c, payload)
-	require.NoError(t, err)
+	writeBytesIndividualGET(c, b)
 	assert.Equal(t, http.StatusNotModified, w.Code)
 	assert.Empty(t, w.Body.Bytes())
 	assert.Equal(t, wantETag, w.Header().Get("ETag"))

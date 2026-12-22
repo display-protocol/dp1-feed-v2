@@ -50,10 +50,11 @@ func createVisibilityPlaylist(t *testing.T, ctx context.Context, st store.Store,
 	time.Sleep(2 * time.Millisecond)
 }
 
-func itemTitles(recs []store.PlaylistItemRecord) []string {
+func itemTitles(t *testing.T, recs []store.PlaylistItemRecord) []string {
+	t.Helper()
 	out := make([]string, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, r.Item.Title)
+		out = append(out, itemOf(t, r.Item).Title)
 	}
 	return out
 }
@@ -136,7 +137,7 @@ func TestIntegration_Visibility_directoriesListOnlyAbsentOrPublic(t *testing.T) 
 		if next != "" {
 			t.Fatalf("unexpected next cursor %q", next)
 		}
-		assertDeepEqual(t, "item titles", want, itemTitles(got))
+		assertDeepEqual(t, "item titles", want, itemTitles(t, got))
 	})
 }
 
@@ -236,8 +237,8 @@ func TestIntegration_Visibility_itemLookupPrefersListedCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Item.Title != "public copy" {
-		t.Fatalf("item lookup answered from %q, want the listed copy", rec.Item.Title)
+	if itemOf(t, rec.Item).Title != "public copy" {
+		t.Fatalf("item lookup answered from %q, want the listed copy", itemOf(t, rec.Item).Title)
 	}
 }
 
@@ -301,7 +302,7 @@ func TestIntegration_Visibility_containersListTheMembersTheyName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(got) != 3 {
-			t.Fatalf("channel items: len=%d want 3 (%v)", len(got), itemTitles(got))
+			t.Fatalf("channel items: len=%d want 3 (%v)", len(got), itemTitles(t, got))
 		}
 	})
 

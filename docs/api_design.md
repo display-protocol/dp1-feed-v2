@@ -319,14 +319,19 @@ drift from a schema this service does not own. Those sub-objects are published a
 constraint stated in prose: **the member set is dp1-go's, and members outside it are rejected**. Treat the
 DP-1 schemas as the source of truth for what may appear inside them.
 
-**Integer spellings and `seriesId` (dp1-go v0.9.0).** A thumbnail's `w` / `h` is accepted in any spelling
+**Integer spellings and `seriesId`.** A thumbnail's `w` / `h` is accepted in any spelling
 the schema's `integer` accepts (`100`, `100.0`, `1e2`); a fraction is still a **`400`**. Documents are
 stored and served from the submitted content, so nothing there is rewritten beyond `jsonb`'s numeric
-normalisation. `GET /api/v1/playlist-items` and `GET /api/v1/playlist-items/{id}` are different: they
-serve an item decoded and re-encoded by dp1-go, so `provenance.contract.seriesId` comes back as a JSON
-integer when it is at most 2^53−1, and as a decimal string only above that or when the digits have a
-leading zero, whichever form the document used (core §6). Do not verify a signature against an item
-taken from these two endpoints; read the playlist document.
+normalisation. `GET /api/v1/playlist-items` and `GET /api/v1/playlist-items/{id}` follow the same rule:
+they serve the item as the index stores it, never decoded and re-encoded through dp1-go, so
+`provenance.contract.seriesId` keeps the form the document used (core §6 allows both) and members the
+pinned dp1-go does not model survive. Do not verify a signature against an item alone; signatures cover
+the playlist document.
+
+**`alias` and `renditions` (DP-1 dp1#66).** An Entity may carry `alias`, the display name (Ref Manifest
+§4.2: display `alias`, else `name`, else `key`), and an item may carry `renditions[]`, alternative
+deliveries of the work `source` presents (Playlist Extension §3.9). Both are accepted and returned on
+every read. The feed does not index or interpret either.
 
 **`chainId` (dp1-go v0.10.0, DP-1 v1.2.0).** `provenance.contract.chainId` and
 `provenance.dependencies[].chainId` name the network a contract is on, as a CAIP-2 chain id

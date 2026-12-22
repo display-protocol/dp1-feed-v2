@@ -5,6 +5,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -66,9 +67,9 @@ type Executor interface {
 	DeletePlaylist(ctx context.Context, idOrSlug string, req *models.SignedDeleteRequest) error
 
 	// ListPlaylistItems returns one page of stored playlist items from the item index (OpenAPI GET /playlist-items).
-	ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]playlist.PlaylistItem, string, error)
+	ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]json.RawMessage, string, error)
 	// GetPlaylistItem returns a single indexed playlist item by UUID (OpenAPI GET /playlist-items/{id}).
-	GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (*playlist.PlaylistItem, error)
+	GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (json.RawMessage, error)
 
 	// CreateChannel resolves playlist URIs, signs the channel document, and commits channel + playlists + membership in one transaction (requires extensions).
 	CreateChannel(ctx context.Context, req *models.ChannelCreateRequest) (*store.ChannelRecord, error)
@@ -557,7 +558,7 @@ func (e *impl) DeletePlaylist(ctx context.Context, idOrSlug string, req *models.
 }
 
 // ListPlaylistItems returns stored playlist items from playlist_item_index with optional channel scope.
-func (e *impl) ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]playlist.PlaylistItem, string, error) {
+func (e *impl) ListPlaylistItems(ctx context.Context, limit int, cursor string, sort store.SortOrder, channelFilter string) ([]json.RawMessage, string, error) {
 	if !e.extensionsEnabled && channelFilter != "" {
 		return nil, "", ErrExtensionsDisabled
 	}
@@ -572,7 +573,7 @@ func (e *impl) ListPlaylistItems(ctx context.Context, limit int, cursor string, 
 		return nil, "", err
 	}
 
-	out := make([]playlist.PlaylistItem, 0, len(recs))
+	out := make([]json.RawMessage, 0, len(recs))
 	for _, r := range recs {
 		out = append(out, r.Item)
 	}
@@ -580,12 +581,12 @@ func (e *impl) ListPlaylistItems(ctx context.Context, limit int, cursor string, 
 }
 
 // GetPlaylistItem returns one item from the index by item id.
-func (e *impl) GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (*playlist.PlaylistItem, error) {
+func (e *impl) GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (json.RawMessage, error) {
 	rec, err := e.store.GetPlaylistItem(ctx, itemID)
 	if err != nil {
 		return nil, err
 	}
-	return &rec.Item, nil
+	return rec.Item, nil
 }
 
 // CreateChannel verifies the client's publisher signature over the received bytes, resolves playlist
