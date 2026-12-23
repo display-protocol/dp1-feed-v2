@@ -14,6 +14,7 @@ import (
 // ErrorResponse matches the feed OpenAPI error shape.
 type ErrorResponse struct {
 	Error   string `json:"error"`
+	Reason  Reason `json:"reason"`
 	Message string `json:"message"`
 }
 
@@ -24,14 +25,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// writeError writes { error, message } matching the feed OpenAPI error shape.
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, ErrorResponse{Error: code, Message: message})
+// writeError writes { error, reason, message } matching the feed OpenAPI error shape.
+func writeError(w http.ResponseWriter, status int, code string, reason Reason, message string) {
+	writeJSON(w, status, ErrorResponse{Error: code, Reason: reason, Message: message})
 }
 
-// mapStoreError maps store.ErrNotFound, store.ErrConcurrentModification, store.ErrListLimitExceeded,
+// storeStatus maps store.ErrNotFound, store.ErrConcurrentModification, store.ErrListLimitExceeded,
 // store.ErrInvalidCursor, store.ErrInvalidListFilter, or falls through to 500.
-func mapStoreError(err error) (status int, code, msg string) {
+func storeStatus(err error) (status int, code, msg string) {
 	if errors.Is(err, store.ErrNotFound) {
 		return http.StatusNotFound, "not_found", err.Error()
 	}
@@ -55,10 +56,16 @@ func mapStoreError(err error) (status int, code, msg string) {
 	return http.StatusInternalServerError, "internal_error", err.Error()
 }
 
-// mapExecutorError checks executor-specific errors, then delegates to mapStoreError for common cases.
+// mapExecutorError checks executor-specific errors, then delegates to storeStatus for common cases.
 // Executor-specific: extensions disabled, DP-1 sign errors, DP-1 validation errors, trusted model errors.
-// Common store errors (not_found, list limits, fallback 500) are handled by mapStoreError.
-func mapExecutorError(err error) (status int, code, msg string) {
+// Common store errors (not_found, list limits, fallback 500) are handled by storeStatus.
+func mapExecutorError(err error) (status int, code string, reason Reason, msg string) {
+	status, code, msg = executorStatus(err)
+	return status, code, reasonFor(err), msg
+}
+
+// executorStatus is mapExecutorError's status, "error" code and message.
+func executorStatus(err error) (status int, code, msg string) {
 	if executor.IsExtensionsDisabled(err) {
 		return http.StatusNotFound, "extensions_disabled", "DP-1 extensions are disabled on this deployment"
 	}
@@ -104,5 +111,5 @@ func mapExecutorError(err error) (status int, code, msg string) {
 	if executor.IsInvalidIDError(err) {
 		return http.StatusBadRequest, "invalid_id", err.Error()
 	}
-	return mapStoreError(err)
+	return storeStatus(err)
 }

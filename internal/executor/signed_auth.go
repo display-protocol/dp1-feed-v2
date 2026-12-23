@@ -143,7 +143,11 @@ func signatureFailure(failed []playlist.Signature) error {
 	for _, s := range failed {
 		kids = append(kids, s.Kid)
 	}
-	return fmt.Errorf("%w: failed signatures: %v", ErrSignatureVerificationFailed, kids)
+	err := fmt.Errorf("%w: failed signatures: %v", ErrSignatureVerificationFailed, kids)
+	if hasUnsupportedAlgorithm(failed) {
+		return tag(err, ErrUnsupportedSignatureAlgorithm)
+	}
+	return err
 }
 
 // verifyIntent authorizes a mutation of an existing resource against a signed intent.
@@ -262,7 +266,7 @@ func (e *impl) requireFreshIntentTimestamp(created string) error {
 	}
 	now := time.Now()
 	if t.Before(now.Add(-skew)) || t.After(now.Add(skew)) {
-		return fmt.Errorf("%w: created is outside the allowed %s window", ErrInvalidTimestamp, skew)
+		return tag(fmt.Errorf("%w: created is outside the allowed %s window", ErrInvalidTimestamp, skew), ErrIntentExpired)
 	}
 	return nil
 }

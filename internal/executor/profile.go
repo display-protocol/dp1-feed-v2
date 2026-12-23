@@ -29,6 +29,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -36,6 +37,7 @@ import (
 
 	dp1 "github.com/display-protocol/dp1-go"
 	"github.com/display-protocol/dp1-go/extension/identity"
+	"github.com/display-protocol/dp1-go/playlist"
 	"github.com/display-protocol/dp1-go/profile"
 
 	"github.com/display-protocol/dp1-feed-v2/internal/store"
@@ -273,11 +275,19 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 		TrustedPublishers: e.profilePublishers,
 	})
 	if err != nil {
-		return nil, false, mapProfileAcceptError(err)
+		refusal := mapProfileAcceptError(err)
+		if errors.Is(refusal, ErrSignatureVerificationFailed) && hasUnsupportedAlgorithm(profileSignatures(raw)) {
+			return nil, false, tag(refusal, ErrUnsupportedSignatureAlgorithm)
+		}
+		return nil, false, refusal
 	}
 	for _, r := range acc.Signatures {
 		if !r.OK() {
-			return nil, false, fmt.Errorf("%w: signature by %q does not verify", ErrSignatureVerificationFailed, r.Signature.Kid)
+			refusal := fmt.Errorf("%w: signature by %q does not verify", ErrSignatureVerificationFailed, r.Signature.Kid)
+			if hasUnsupportedAlgorithm([]playlist.Signature{r.Signature}) {
+				return nil, false, tag(refusal, ErrUnsupportedSignatureAlgorithm)
+			}
+			return nil, false, refusal
 		}
 	}
 	updated, err := acc.Profile.UpdatedTime()
@@ -324,6 +334,18 @@ func (e *impl) PutProfile(ctx context.Context, key string, raw []byte) (rec *sto
 		return nil, false, mapProfileStoreError(err)
 	}
 	return out, false, nil
+}
+
+// profileSignatures reads the signature entries of a refused profile body, for classification only. A body
+// that does not decode has none.
+func profileSignatures(raw []byte) []playlist.Signature {
+	var doc struct {
+		Signatures []playlist.Signature `json:"signatures"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil
+	}
+	return doc.Signatures
 }
 
 func mapProfileStoreError(err error) error {

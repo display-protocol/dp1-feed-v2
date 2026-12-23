@@ -27,7 +27,7 @@ func TestMapExecutorError_dp1SignErrorsAreBadRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			st, code, msg := mapExecutorError(tc.err)
+			st, code, _, msg := mapExecutorError(tc.err)
 			if st != http.StatusBadRequest || code != "signature_invalid" || msg == "" {
 				t.Fatalf("got status=%d code=%q msg=%q", st, code, msg)
 			}
@@ -38,7 +38,7 @@ func TestMapExecutorError_dp1SignErrorsAreBadRequest(t *testing.T) {
 func TestMapExecutorError_plainMessageErrorsAreInternal(t *testing.T) {
 	t.Parallel()
 	err := errors.New("post-sign validation: schema says no")
-	st, code, _ := mapExecutorError(err)
+	st, code, _, _ := mapExecutorError(err)
 	if st != http.StatusInternalServerError || code != "internal_error" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -57,7 +57,7 @@ func TestMapExecutorError_dp1ValidationErrorsAreBadRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			st, code, msg := mapExecutorError(tc.err)
+			st, code, _, msg := mapExecutorError(tc.err)
 			if st != http.StatusBadRequest || code != "validation_error" || msg == "" {
 				t.Fatalf("got status=%d code=%q msg=%q", st, code, msg)
 			}
@@ -68,7 +68,7 @@ func TestMapExecutorError_dp1ValidationErrorsAreBadRequest(t *testing.T) {
 func TestMapExecutorError_notFound(t *testing.T) {
 	t.Parallel()
 	err := fmt.Errorf("wrap: %w", store.ErrNotFound)
-	st, code, _ := mapExecutorError(err)
+	st, code, _, _ := mapExecutorError(err)
 	if st != http.StatusNotFound || code != "not_found" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -107,7 +107,7 @@ func TestMapExecutorError_signatureAuthzErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			st, code, msg := mapExecutorError(tc.err)
+			st, code, _, msg := mapExecutorError(tc.err)
 			if st != tc.wantSt || code != tc.wantCode || msg == "" {
 				t.Fatalf("got status=%d code=%q msg=%q; want %d %q", st, code, msg, tc.wantSt, tc.wantCode)
 			}
@@ -115,10 +115,10 @@ func TestMapExecutorError_signatureAuthzErrors(t *testing.T) {
 	}
 }
 
-// TestMapStoreError_listLimitExceeded covers the list-limit branch of mapStoreError.
+// TestMapStoreError_listLimitExceeded covers the list-limit branch of mapExecutorError.
 func TestMapStoreError_listLimitExceeded(t *testing.T) {
 	t.Parallel()
-	st, code, _ := mapExecutorError(fmt.Errorf("wrap: %w", store.ErrListLimitExceeded))
+	st, code, _, _ := mapExecutorError(fmt.Errorf("wrap: %w", store.ErrListLimitExceeded))
 	if st != http.StatusBadRequest || code != "bad_request" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -128,7 +128,7 @@ func TestMapStoreError_listLimitExceeded(t *testing.T) {
 // client's mistake to fix, so it must be a 400 rather than the store fallback 500.
 func TestMapStoreError_invalidCursor(t *testing.T) {
 	t.Parallel()
-	st, code, _ := mapExecutorError(fmt.Errorf("%w: garbage", store.ErrInvalidCursor))
+	st, code, _, _ := mapExecutorError(fmt.Errorf("%w: garbage", store.ErrInvalidCursor))
 	if st != http.StatusBadRequest || code != "bad_request" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -138,7 +138,7 @@ func TestMapStoreError_invalidCursor(t *testing.T) {
 // 500: the caller should re-read and retry against the new generation.
 func TestMapStoreError_concurrentModification(t *testing.T) {
 	t.Parallel()
-	st, code, msg := mapExecutorError(fmt.Errorf("store: %w", store.ErrConcurrentModification))
+	st, code, _, msg := mapExecutorError(fmt.Errorf("store: %w", store.ErrConcurrentModification))
 	if st != http.StatusConflict || code != "conflict" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -152,7 +152,7 @@ func TestMapStoreError_concurrentModification(t *testing.T) {
 // re-publishing requires a new id.
 func TestMapStoreError_documentDeleted(t *testing.T) {
 	t.Parallel()
-	st, code, msg := mapExecutorError(fmt.Errorf("store: %w", store.ErrDocumentDeleted))
+	st, code, _, msg := mapExecutorError(fmt.Errorf("store: %w", store.ErrDocumentDeleted))
 	if st != http.StatusConflict || code != "conflict" {
 		t.Fatalf("got status=%d code=%q", st, code)
 	}
@@ -167,7 +167,7 @@ func TestMapStoreError_documentDeleted(t *testing.T) {
 func TestMapStoreError_alreadyExists(t *testing.T) {
 	t.Parallel()
 	wrapped := fmt.Errorf("create playlist: %w", &store.ConflictError{Kind: store.ErrAlreadyExists, Detail: "a playlist with this id already exists"})
-	st, code, msg := mapExecutorError(fmt.Errorf("store: %w", wrapped))
+	st, code, _, msg := mapExecutorError(fmt.Errorf("store: %w", wrapped))
 	if st != http.StatusConflict || code != "conflict" {
 		t.Fatalf("got status=%d code=%q, want 409/conflict", st, code)
 	}

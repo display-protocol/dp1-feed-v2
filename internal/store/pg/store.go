@@ -113,9 +113,9 @@ func createConflict(err error, resource string) error {
 	// problem: the message is the only clue about which one fired.
 	switch {
 	case strings.HasSuffix(pgErr.ConstraintName, "_pkey"):
-		return &store.ConflictError{Kind: store.ErrAlreadyExists, Detail: fmt.Sprintf("a %s with this id already exists", resource)}
+		return &store.ConflictError{Kind: store.ErrAlreadyExists, Column: "id", Detail: fmt.Sprintf("a %s with this id already exists", resource)}
 	case strings.HasSuffix(pgErr.ConstraintName, "_slug_key"):
-		return &store.ConflictError{Kind: store.ErrAlreadyExists, Detail: fmt.Sprintf("a %s with this slug already exists", resource)}
+		return &store.ConflictError{Kind: store.ErrAlreadyExists, Column: "slug", Detail: fmt.Sprintf("a %s with this slug already exists", resource)}
 	default:
 		return &store.ConflictError{Kind: store.ErrAlreadyExists, Detail: fmt.Sprintf("this %s violates %s", resource, pgErr.ConstraintName)}
 	}

@@ -621,6 +621,7 @@ Errors use a single JSON shape everywhere:
 ```json
 {
   "error": "<stable_code>",
+  "reason": "<stable_reason>",
   "message": "<human-readable detail>"
 }
 ```
@@ -649,7 +650,7 @@ Mapping is implemented in `internal/httpserver/errors.go`. Common cases:
 | **403** | `forbidden` | Signature is valid but the signer is not an owner acting in the owner role, a PUT tried to remove a stored owner, or it added an owner whose key did not sign the document in the owner role (`IsForbiddenError`). |
 | **404** | `not_found` | Unknown id/slug or missing row. |
 | **404** | `not_found` | The target was **deleted** between authorization and the write. Deliberately not a `409`: the id is tombstoned, so "re-read and retry" could never succeed, whereas `404` is both accurate and terminal. A resource deleted *and re-created* in that window is a `409` instead, because the row exists and a retry can succeed. |
-| **404** | `not_found` | No such endpoint: an unrecognised path, or a method this API does not serve on that path (for example `PATCH`, which was removed). Every `/api/v1/playlist-groups` route answers this way since playlist-groups were removed. Unmatched requests answer in the same `{error, message}` envelope as everything else rather than the framework's plain-text default, so a client parsing errors uniformly does not hit a different shape at the one place it least expects. |
+| **404** | `not_found` | No such endpoint: an unrecognised path, or a method this API does not serve on that path (for example `PATCH`, which was removed). Every `/api/v1/playlist-groups` route answers this way since playlist-groups were removed. Unmatched requests answer in the same `{error, reason, message}` envelope as everything else rather than the framework's plain-text default, so a client parsing errors uniformly does not hit a different shape at the one place it least expects. |
 | **404** | `extensions_disabled` | Channel/extension APIs used while extensions are off. |
 | **409** | `conflict` | The resource changed between authorization and the write (concurrent write, or deleted and re-created). Re-read and retry. |
 | **409** | `conflict` | `POST` collided with a **live** resource: the `id` or `slug` is already taken. A lost-response retry — `GET` the resource; a slug collision needs a different `slug`. Do **not** republish under a new id. |
@@ -657,7 +658,9 @@ Mapping is implemented in `internal/httpserver/errors.go`. Common cases:
 | **413** | `payload_too_large` | Request body exceeds `server.max_request_bytes` (enforced before the body is buffered; the connection is closed after the response). |
 | **500** | `internal_error` | Unhandled or unexpected failure (message may contain detail in development; do not rely on it across versions). |
 
-Clients should branch on **`error`** (stable) and treat **`message`** as diagnostic text, not a long-term contract.
+Clients should branch on **`error`** (the class) and **`reason`** (the rule that refused the request), both stable, and treat **`message`** as diagnostic text, not a long-term contract.
+
+`reason` values, the DP-1 scope this feed supports and the status each reason comes with are published in `api/openapi.yaml` (`info.description` and `components.schemas.ErrorReason`). The constants live in `internal/httpserver/reasons.go`; a test keeps the two lists equal. A new refusal adds its own value; an existing value is never renamed or reused.
 
 **OpenAPI** documents shared responses (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `ExtensionsDisabled`, `InternalError`). If implementation adds a new stable `error` code, update **OpenAPI examples** and this doc in the same change.
 
