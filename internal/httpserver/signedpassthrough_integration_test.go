@@ -218,17 +218,23 @@ func TestIntegration_SignedPlaylist_ItemIDsOptionalAndRepeatable(t *testing.T) {
 	}
 }
 
-// TestIntegration_SignedPlaylist_UnstorableText: jsonb cannot hold U+0000, so such a document is refused
-// with a reason instead of failing in the database.
+// TestIntegration_SignedPlaylist_UnstorableText: jsonb cannot hold U+0000 or an unpaired surrogate. Neither
+// may reach the database: U+0000 is refused by name, and a surrogate fails signature verification because
+// JCS (RFC 8785) has no form for it.
 func TestIntegration_SignedPlaylist_UnstorableText(t *testing.T) {
 	srv := newIntegrationServer(t)
 
 	signed, _ := signWithNewKey(t, []byte(`{"dpVersion":"1.1.0","id":"abcdef02-2222-4333-8444-555555555555",`+
 		`"slug":"nul-text","title":"t","x-note":"\u0000","created":"2026-01-02T03:04:05Z",`+
 		`"items":[{"source":"https://cdn.example.com/a.html"}]}`), playlist.RoleCurator)
-	body := mustDoRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusBadRequest)
-	if !strings.Contains(string(body), `"reason":"unstorable_text"`) {
-		t.Fatalf("body = %s", body)
+
+	// The surrogate is spliced in after signing: no signer can cover it.
+	surrogate := strings.Replace(string(signed), `"x-note":"\u0000"`, `"x-note":"\ud800"`, 1)
+	for body, reason := range map[string]string{string(signed): "unstorable_text", surrogate: "signature_invalid"} {
+		status, resp := send(t, srv, http.MethodPost, "/api/v1/playlists", []byte(body))
+		if status != http.StatusBadRequest || !strings.Contains(string(resp), `"reason":"`+reason+`"`) {
+			t.Fatalf("want 400 %s, got %d %s", reason, status, resp)
+		}
 	}
 }
 

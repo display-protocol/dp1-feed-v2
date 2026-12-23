@@ -199,7 +199,7 @@ type ListPlaylistsParams struct {
 }
 
 // ListPlaylistItemsParams lists rows from playlist_item_index for stable keyset pagination.
-// Sort order: (1) playlist_created_at (denormalized from playlists.created_at on the index row), (2) position, (3) item_id.
+// Sort order: (1) playlist_created_at (denormalized from playlists.created_at on the index row), (2) playlist_id, (3) position.
 type ListPlaylistItemsParams struct {
 	Limit         int
 	Cursor        string

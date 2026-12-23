@@ -27,7 +27,7 @@ import (
 
 // insertPlaylistItemIndexFromBody fills playlist_item_index from body.items (array order → position).
 // $1 playlist id, $2 body JSONB, $3 playlists.created_at (caller supplies from INSERT/UPDATE RETURNING).
-// Non-array or missing "items" inserts no rows. Each element must have a UUID "id" field.
+// Non-array or missing "items" inserts no rows. An element without "id" indexes with a NULL item_id.
 const insertPlaylistItemIndexFromBody = `
 WITH items AS (
 	SELECT CASE
@@ -225,7 +225,7 @@ func (s *Store) Ping(ctx context.Context) error {
 // CreatePlaylist implements store.Store.
 //
 // Process: insert the playlist row, then derive playlist_item_index rows from body.items
-// (array index → position). Missing or non-array "items" yields no index rows; each item needs a UUID "id".
+// (array index → position). Missing or non-array "items" yields no index rows; an item without "id" indexes with a NULL item_id.
 func (s *Store) CreatePlaylist(ctx context.Context, id uuid.UUID, slug string, raw json.RawMessage) error {
 	const insertPlaylist = `
 INSERT INTO playlists (id, slug, body)
