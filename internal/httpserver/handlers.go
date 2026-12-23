@@ -71,7 +71,7 @@ func rejectRemovedPlaylistGroupFilter(c *gin.Context) bool {
 	// (`?playlist-group=&playlist-group=x`) would let the unfiltered list through.
 	for _, v := range c.QueryArray("playlist-group") {
 		if strings.TrimSpace(v) != "" {
-			writeError(c.Writer, http.StatusBadRequest, "bad_request", removedPlaylistGroupFilter)
+			writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonPlaylistGroupFilterRemoved, removedPlaylistGroupFilter)
 			return true
 		}
 	}
@@ -101,13 +101,13 @@ func (h *Handler) APIInfo(c *gin.Context) {
 func (h *Handler) ListPlaylists(c *gin.Context) {
 	limit, err := ParseListLimitQuery(c.Query("limit"))
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidLimit, err.Error())
 		return
 	}
 	cursor := c.Query("cursor")
 	sortOrder, err := store.ParseSortOrder(c.DefaultQuery("sort", "asc"))
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidSort, err.Error())
 		return
 	}
 	if rejectRemovedPlaylistGroupFilter(c) {
@@ -118,14 +118,14 @@ func (h *Handler) ListPlaylists(c *gin.Context) {
 	// A channel filter orders by membership position and a curator filter by created_at; one page
 	// cannot follow both keysets, so the combination is refused rather than one filter dropped.
 	if curF != "" && chF != "" {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", "curator filter cannot be combined with the channel filter")
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonConflictingFilters, "curator filter cannot be combined with the channel filter")
 		return
 	}
 
 	pl, next, err := h.Exec.ListPlaylists(c.Request.Context(), limit, cursor, sortOrder, chF, curF)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	writeDocumentList(c, playlistDocuments(pl), next)
@@ -136,20 +136,20 @@ func (h *Handler) CreatePlaylist(c *gin.Context) {
 	var req models.PlaylistCreateRequest
 	raw, err := bindDocument(c, &req)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	req.Raw = raw
 	body, err := h.Exec.CreatePlaylist(c.Request.Context(), &req)
 	if err != nil {
 		h.Log.Debug("create playlist", zap.Error(err))
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("create playlist: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	created(c, body.Raw)
@@ -160,13 +160,13 @@ func (h *Handler) GetPlaylist(c *gin.Context) {
 	id := c.Param("id")
 	body, err := h.Exec.GetPlaylist(c.Request.Context(), id)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("get playlist: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeBytesIndividualGET(c, body.Raw)
@@ -176,13 +176,13 @@ func (h *Handler) GetPlaylist(c *gin.Context) {
 func (h *Handler) ListPlaylistItems(c *gin.Context) {
 	limit, err := ParseListLimitQuery(c.Query("limit"))
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidLimit, err.Error())
 		return
 	}
 	cursor := c.Query("cursor")
 	sortOrder, err := store.ParseSortOrder(c.DefaultQuery("sort", "asc"))
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidSort, err.Error())
 		return
 	}
 	if rejectRemovedPlaylistGroupFilter(c) {
@@ -192,8 +192,8 @@ func (h *Handler) ListPlaylistItems(c *gin.Context) {
 
 	items, next, err := h.Exec.ListPlaylistItems(c.Request.Context(), limit, cursor, sortOrder, chF)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	writeDocumentList(c, items, next)
@@ -204,18 +204,18 @@ func (h *Handler) GetPlaylistItem(c *gin.Context) {
 	idStr := c.Param("id")
 	itemID, err := uuid.Parse(idStr)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", "playlist item id must be a UUID")
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidID, "playlist item id must be a UUID")
 		return
 	}
 	body, err := h.Exec.GetPlaylistItem(c.Request.Context(), itemID)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if len(body) == 0 {
 		h.Log.Error("get playlist item: empty body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeBytesIndividualGET(c, body)
@@ -227,19 +227,19 @@ func (h *Handler) ReplacePlaylist(c *gin.Context) {
 	var req models.PlaylistReplaceRequest
 	raw, intent, err := bindSignedReplace(c, &req)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	req.Raw = raw
 	body, err := h.Exec.ReplacePlaylist(c.Request.Context(), id, &req, intent)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("replace playlist: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeDocument(c, http.StatusOK, body.Raw)
@@ -250,12 +250,12 @@ func (h *Handler) DeletePlaylist(c *gin.Context) {
 	id := c.Param("id")
 	req, err := bindDeleteRequest(c)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	if err := h.Exec.DeletePlaylist(c.Request.Context(), id, req); err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -265,21 +265,21 @@ func (h *Handler) DeletePlaylist(c *gin.Context) {
 func (h *Handler) ListChannels(c *gin.Context) {
 	limit, err := ParseListLimitQuery(c.Query("limit"))
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidLimit, err.Error())
 		return
 	}
 	cursor := c.Query("cursor")
 	sortOrder, err2 := store.ParseSortOrder(c.DefaultQuery("sort", "asc"))
 	if err2 != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err2.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidSort, err2.Error())
 		return
 	}
 	curF := strings.TrimSpace(c.Query("curator"))
 	pubF := strings.TrimSpace(c.Query("publisher"))
 	bodies, next, err := h.Exec.ListChannels(c.Request.Context(), limit, cursor, sortOrder, curF, pubF)
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	writeDocumentList(c, channelDocuments(bodies), next)
@@ -290,24 +290,24 @@ func (h *Handler) CreateChannel(c *gin.Context) {
 	var req models.ChannelCreateRequest
 	raw, err := bindDocument(c, &req)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	req.Raw = raw
 	body, err := h.Exec.CreateChannel(c.Request.Context(), &req)
 	if err != nil {
 		if executor.IsExtensionsDisabled(err) {
-			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", "DP-1 extensions are disabled on this deployment")
+			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", ReasonExtensionsDisabled, "DP-1 extensions are disabled on this deployment")
 			return
 		}
 		h.Log.Debug("create channel", zap.Error(err))
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("create channel: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	created(c, body.Raw)
@@ -319,16 +319,16 @@ func (h *Handler) GetChannel(c *gin.Context) {
 	body, err := h.Exec.GetChannel(c.Request.Context(), id)
 	if err != nil {
 		if executor.IsExtensionsDisabled(err) {
-			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", "DP-1 extensions are disabled on this deployment")
+			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", ReasonExtensionsDisabled, "DP-1 extensions are disabled on this deployment")
 			return
 		}
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("get channel: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeBytesIndividualGETWithRevision(c, body.Raw, body.MembersDigest)
@@ -340,23 +340,23 @@ func (h *Handler) ReplaceChannel(c *gin.Context) {
 	var req models.ChannelReplaceRequest
 	raw, intent, err := bindSignedReplace(c, &req)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	req.Raw = raw
 	body, err := h.Exec.ReplaceChannel(c.Request.Context(), id, &req, intent)
 	if err != nil {
 		if executor.IsExtensionsDisabled(err) {
-			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", "DP-1 extensions are disabled on this deployment")
+			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", ReasonExtensionsDisabled, "DP-1 extensions are disabled on this deployment")
 			return
 		}
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if body == nil {
 		h.Log.Error("replace channel: nil body")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeDocument(c, http.StatusOK, body.Raw)
@@ -367,16 +367,16 @@ func (h *Handler) DeleteChannel(c *gin.Context) {
 	id := c.Param("id")
 	req, err := bindDeleteRequest(c)
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", bodyReason(err), err.Error())
 		return
 	}
 	if err := h.Exec.DeleteChannel(c.Request.Context(), id, req); err != nil {
 		if executor.IsExtensionsDisabled(err) {
-			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", "DP-1 extensions are disabled on this deployment")
+			writeError(c.Writer, http.StatusNotFound, "extensions_disabled", ReasonExtensionsDisabled, "DP-1 extensions are disabled on this deployment")
 			return
 		}
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -387,13 +387,13 @@ func (h *Handler) DeleteChannel(c *gin.Context) {
 func (h *Handler) GetProfile(c *gin.Context) {
 	rec, err := h.Exec.GetProfile(c.Request.Context(), c.Param("id"), c.Query("signer"))
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if rec == nil {
 		h.Log.Error("get profile: nil record")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	writeBytesIndividualGET(c, rec.Raw)
@@ -403,8 +403,8 @@ func (h *Handler) GetProfile(c *gin.Context) {
 func (h *Handler) ListProfilesByKey(c *gin.Context) {
 	items, hasMore, err := h.Exec.ListProfilesByKey(c.Request.Context(), c.Query("key"))
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	c.JSON(http.StatusOK, ListResponse[executor.KeyProfile]{Items: items, HasMore: hasMore})
@@ -417,23 +417,23 @@ func (h *Handler) ListProfilesByKey(c *gin.Context) {
 func (h *Handler) PutProfile(c *gin.Context) {
 	raw, err := c.GetRawData()
 	if err != nil {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", err.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonBodyUnreadable, err.Error())
 		return
 	}
 	if !json.Valid(raw) {
-		writeError(c.Writer, http.StatusBadRequest, "bad_request", errTrailingBody.Error())
+		writeError(c.Writer, http.StatusBadRequest, "bad_request", ReasonInvalidJSON, errTrailingBody.Error())
 		return
 	}
 	rec, created, err := h.Exec.PutProfile(c.Request.Context(), c.Param("id"), raw)
 	if err != nil {
 		h.Log.Debug("put profile", zap.Error(err))
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	if rec == nil {
 		h.Log.Error("put profile: nil record")
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "empty document")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "empty document")
 		return
 	}
 	status := http.StatusOK
@@ -448,8 +448,8 @@ func (h *Handler) PutProfile(c *gin.Context) {
 func (h *Handler) ListProfileSigners(c *gin.Context) {
 	signers, err := h.Exec.ListProfileSigners(c.Request.Context(), c.Param("id"))
 	if err != nil {
-		st, code, msg := mapExecutorError(err)
-		writeError(c.Writer, st, code, msg)
+		st, code, reason, msg := mapExecutorError(err)
+		writeError(c.Writer, st, code, reason, msg)
 		return
 	}
 	c.JSON(http.StatusOK, signers)

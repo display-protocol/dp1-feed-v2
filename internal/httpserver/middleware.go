@@ -68,11 +68,11 @@ func RequireSignatures(log *zap.Logger) gin.HandlerFunc {
 			var maxErr *http.MaxBytesError
 			if errors.As(err, &maxErr) {
 				log.Warn("request body too large", zap.String("path", c.Request.URL.Path), zap.Int64("limit", maxErr.Limit))
-				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, ErrorResponse{Error: "payload_too_large", Message: "request body exceeds the configured size limit"})
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, ErrorResponse{Error: "payload_too_large", Reason: ReasonPayloadTooLarge, Message: "request body exceeds the configured size limit"})
 				return
 			}
 			log.Warn("unauthorized: cannot read request body", zap.String("path", c.Request.URL.Path), zap.Error(err))
-			c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Error: "unauthorized", Message: "missing authentication: request body must carry signatures"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Error: "unauthorized", Reason: ReasonBodyUnreadable, Message: "missing authentication: request body must carry signatures"})
 			return
 		}
 		c.Request.Body = io.NopCloser(bytes.NewReader(body))
@@ -82,12 +82,12 @@ func RequireSignatures(log *zap.Logger) gin.HandlerFunc {
 			// Malformed JSON is a client error, not an authentication failure: strict decoding promises a
 			// 400 naming the problem, and signing an unparseable body could never satisfy this check.
 			log.Warn("bad request: malformed body", zap.String("path", c.Request.URL.Path), zap.Error(decodeErr))
-			c.AbortWithStatusJSON(http.StatusBadRequest, ErrorResponse{Error: "bad_request", Message: decodeErr.Error()})
+			c.AbortWithStatusJSON(http.StatusBadRequest, ErrorResponse{Error: "bad_request", Reason: bodyReason(decodeErr), Message: decodeErr.Error()})
 			return
 		}
 		if !carries {
 			log.Warn("unauthorized: no signatures", zap.String("path", c.Request.URL.Path))
-			c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Error: "unauthorized", Message: "missing authentication: request body must carry signatures"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, ErrorResponse{Error: "unauthorized", Reason: ReasonSignaturesMissing, Message: "missing authentication: request body must carry signatures"})
 			return
 		}
 		c.Next()

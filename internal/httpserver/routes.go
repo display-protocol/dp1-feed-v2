@@ -25,7 +25,7 @@ func RegisterRoutes(r *gin.Engine, h *Handler, cfg *config.Config, log *zap.Logg
 	// route (DP-1 dropped playlist-groups on 2026-07-31; Channels supersede them), should get the same
 	// machine-readable not_found every other missing resource returns, not a bare string or a bespoke 410.
 	r.NoRoute(func(c *gin.Context) {
-		writeError(c.Writer, http.StatusNotFound, "not_found", "no such endpoint")
+		writeError(c.Writer, http.StatusNotFound, "not_found", ReasonRouteNotFound, "no such endpoint")
 	})
 	// No NoMethod handler on purpose: gin only consults one when HandleMethodNotAllowed is set, which it
 	// is not, so a wrong method already falls through to NoRoute above. Registering one would be dead code,
@@ -85,5 +85,5 @@ func RegisterRoutes(r *gin.Engine, h *Handler, cfg *config.Config, log *zap.Logg
 
 // extensionsDisabled is bound to all /channels routes when cfg.Extensions.Enabled is false.
 func extensionsDisabled(c *gin.Context) {
-	c.JSON(404, gin.H{"error": "extensions_disabled", "message": "DP-1 extensions are disabled on this deployment"})
+	c.JSON(404, gin.H{"error": "extensions_disabled", "reason": ReasonExtensionsDisabled, "message": "DP-1 extensions are disabled on this deployment"})
 }

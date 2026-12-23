@@ -63,6 +63,8 @@ var ErrAlreadyExists = errors.New("document already exists")
 // on its own, and must never contain a table or constraint name.
 type ConflictError struct {
 	Detail string
+	// Column is the identity column that collided ("id" or "slug"), or empty when it is neither.
+	Column string
 	// Kind classifies the conflict. Every value must map to 409 at the HTTP layer, since that is what
 	// makes reporting Detail verbatim safe.
 	Kind error

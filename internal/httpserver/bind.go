@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -90,10 +89,10 @@ func bindSignedReplace(c *gin.Context, doc any) (json.RawMessage, *models.Signed
 		return nil, nil, err
 	}
 	if len(wrapper.Document) == 0 {
-		return nil, nil, errors.New(`request body must contain a "document" object`)
+		return nil, nil, missingMemberError{`request body must contain a "document" object`}
 	}
 	if len(wrapper.Authorization) == 0 {
-		return nil, nil, errors.New(`request body must contain an "authorization" object (the signed mutation intent)`)
+		return nil, nil, missingMemberError{`request body must contain an "authorization" object (the signed mutation intent)`}
 	}
 	if err := decodeDocument(wrapper.Document, doc); err != nil {
 		return nil, nil, err
@@ -137,7 +136,7 @@ func exactMembers(v any, typ reflect.Type) error {
 		for name, val := range obj {
 			f, known := fields[name]
 			if !known {
-				return fmt.Errorf("json: unknown field %q", name)
+				return unknownMemberError{name}
 			}
 			if err := exactMembers(val, f); err != nil {
 				return err
@@ -202,7 +201,7 @@ func writeDocumentList(c *gin.Context, docs []json.RawMessage, nextCursor string
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(env); err != nil {
-		writeError(c.Writer, http.StatusInternalServerError, "internal_error", "response encoding failed")
+		writeError(c.Writer, http.StatusInternalServerError, "internal_error", ReasonInternal, "response encoding failed")
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", bytes.TrimRight(buf.Bytes(), "\n"))

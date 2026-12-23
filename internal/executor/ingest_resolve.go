@@ -110,18 +110,22 @@ func (e *impl) lastKnownResolution(ctx context.Context, uri string) (store.Inges
 func (e *impl) resolveOnePlaylistRef(ctx context.Context, uri string) (store.IngestedPlaylist, error) {
 	uri = strings.TrimSpace(uri)
 	if uri == "" {
-		return store.IngestedPlaylist{}, fmt.Errorf("empty playlist URI")
+		return store.IngestedPlaylist{}, tag(fmt.Errorf("empty playlist URI"), ErrReferenceInvalid)
 	}
 
 	if e.isLocalPlaylistURL(uri) {
 		// Same-origin: load already-stored JSON by id or slug fragment after /api/v1/playlists/.
 		key := e.localPlaylistKeyFromURL(uri)
 		if key == "" {
-			return store.IngestedPlaylist{}, fmt.Errorf("invalid local playlist URL %q", uri)
+			return store.IngestedPlaylist{}, tag(fmt.Errorf("invalid local playlist URL %q", uri), ErrReferenceInvalid)
 		}
 		rec, err := e.store.GetPlaylist(ctx, key)
 		if err != nil {
-			return store.IngestedPlaylist{}, fmt.Errorf("local playlist %q: %w", uri, err)
+			wrapped := fmt.Errorf("local playlist %q: %w", uri, err)
+			if errors.Is(err, store.ErrNotFound) {
+				return store.IngestedPlaylist{}, tag(wrapped, ErrReferenceNotFound)
+			}
+			return store.IngestedPlaylist{}, wrapped
 		}
 		// Carry the stored bytes verbatim: re-marshaling the typed body would orphan the member's own
 		// curator signatures when the upsert writes it back.
@@ -133,7 +137,7 @@ func (e *impl) resolveOnePlaylistRef(ctx context.Context, uri string) (store.Ing
 		if ing, ok := e.lastKnownResolution(ctx, uri); ok {
 			return ing, nil
 		}
-		return store.IngestedPlaylist{}, fmt.Errorf("external playlist %q: fetcher is not configured (set playlist.fetch_* and use absolute URLs)", uri)
+		return store.IngestedPlaylist{}, tag(fmt.Errorf("external playlist %q: fetcher is not configured (set playlist.fetch_* and use absolute URLs)", uri), ErrReferenceFetchFailed)
 	}
 
 	// Remote: GET body, validate with same rules as operator-authored playlists, then read id/slug from parsed playlist.
@@ -154,7 +158,7 @@ func (e *impl) resolveOnePlaylistRef(ctx context.Context, uri string) (store.Ing
 				return ing, nil
 			}
 		}
-		return store.IngestedPlaylist{}, fmt.Errorf("fetch %q: %w", uri, err)
+		return store.IngestedPlaylist{}, tag(fmt.Errorf("fetch %q: %w", uri, err), ErrReferenceFetchFailed)
 	}
 
 	// Reference-only contract: ingestion links a playlist this feed already holds, it never rewrites one.
@@ -206,7 +210,7 @@ func (e *impl) resolveOnePlaylistRef(ctx context.Context, uri string) (store.Ing
 	// repairing is exactly what verbatim storage forbids.
 	id, err := uuid.Parse(strings.TrimSpace(p.ID))
 	if err != nil {
-		return store.IngestedPlaylist{}, fmt.Errorf("playlist %q: id: %w", uri, err)
+		return store.IngestedPlaylist{}, tag(fmt.Errorf("playlist %q: id: %w", uri, err), ErrReferenceInvalid)
 	}
 	slug, err := requireSlug(p.Slug)
 	if err != nil {

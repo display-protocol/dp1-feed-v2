@@ -71,6 +71,32 @@ info:
     stored resource, not substituted — a mismatch is a `400`. Request bodies are capped
     (`server.max_request_bytes`); exceeding it is a `413`.
 
+    ## DP-1 scope: where this feed is narrower than the spec
+
+    The feed is a neutral host for DP-1 documents and supports a narrower scope than DP-1 allows. A
+    document that is valid DP-1 but outside this scope is refused, with the `reason` shown (see
+    `ErrorReason`).
+
+    | Area | What the feed accepts | Refused with |
+    | --- | --- | --- |
+    | Signature algorithms | `ed25519` (`did:key`) and `eip191` (`did:pkh:eip155`). Not `ecdsa-secp256k1` or `ecdsa-p256`. **Every** entry in `signatures` must verify. Applies to documents, mutation intents and Profiles. | `unsupported_signature_algorithm`, `signature_invalid` |
+    | Legacy v1.0 `signature` | Kept if present, but it authorizes nothing: `signatures` is required. | `signatures_missing` |
+    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. Profiles are not decoded this way. | `unknown_member` |
+    | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required; every playlist item needs a UUID `id`. | `invalid_id`, `slug_required`, `invalid_timestamp`, `item_id_required`, `missing_member` |
+    | Uniqueness | One `id` and one `slug` per resource type on this feed; a deleted `id` can never be used again. | `id_taken`, `slug_taken`, `id_deleted` |
+    | Owners | An owner-role signature (`curator` for playlists, `publisher` for channels); a document that declares no owners carries exactly one. | `owner_signature_missing`, `ambiguous_owner` |
+    | Channel references | Every `playlists[]` entry must resolve when the channel is written: at most 1000 entries of 2048 bytes each, public network destinations only, 64 MiB resolved in total, 4 MiB per fetched playlist (all deployment defaults). | `no_references`, `too_many_references`, `reference_uri_too_long`, `reference_blocked`, `reference_not_found`, `reference_fetch_failed`, `reference_invalid`, `references_too_large` |
+    | Body size | 5 MiB per request (deployment default). | `payload_too_large` |
+    | Extensions | With extensions disabled, channel routes and channel filters are not served. | `extensions_disabled` |
+    | Other objects | No playlist-groups. | `route_not_found`, `playlist_group_filter_removed` |
+
+    ## Errors
+
+    Every error response from a route is `{"error", "reason", "message"}`. `error` is the class (and
+    follows the status), `reason` is the rule that refused the request, `message` is for people and may
+    change. Branch on `reason`; treat a value you do not know as its `error` class. Two cases have no
+    body: a recovered server panic (`500`) and a cross-origin request the CORS policy refuses (`403`).
+
 servers:
   - url: http://localhost:8787
     description: Local development
@@ -441,6 +467,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ChannelInput'
       responses:
+        '500':
+          $ref: '#/components/responses/InternalError'
         '201':
           description: Channel created
           content:
@@ -522,6 +550,8 @@ paths:
             schema:
               $ref: '#/components/schemas/ChannelReplaceRequest'
       responses:
+        '500':
+          $ref: '#/components/responses/InternalError'
         '200':
           description: Channel replaced, or already stored as submitted (the stored document is returned either way)
           content:
@@ -813,6 +843,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: forbidden
+                reason: profile_signer_not_accepted
                 message: profile is not signed by its own entity.key or by a publisher this feed accepts
         '409':
           description: >-
@@ -826,10 +857,12 @@ paths:
                 stale:
                   value:
                     error: conflict
+                    reason: profile_stale
                     message: 'profile "updated" must be newer than the stored profile''s for this signer (stored 2026-12-10T00:00:00Z, submitted 2026-12-09T00:00:00Z)'
                 signerLimit:
                   value:
                     error: conflict
+                    reason: profile_signer_limit
                     message: this profile id already has the maximum number of stored signers
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
@@ -1406,15 +1439,131 @@ components:
             maxLength: 2048
         # Additional fields...
 
+    ErrorReason:
+      type: string
+      description: |
+        The rule that refused the request. Values are never renamed or reused; more may be added.
+
+        | `reason` | status, `error` | When |
+        | --- | --- | --- |
+        | `route_not_found` | 404 `not_found` | No route for this method and path. |
+        | `extensions_disabled` | 404 `extensions_disabled` | Channel route or filter with extensions off. |
+        | `payload_too_large` | 413 `payload_too_large` | Body over the size cap. |
+        | `body_unreadable` | 401 `unauthorized`, 400 `bad_request` | The request body could not be read. |
+        | `invalid_json` | 400 `bad_request` | Not exactly one well-formed JSON value. |
+        | `invalid_body` | 400 `bad_request` | Body could not be decoded for a cause not listed here. |
+        | `unknown_member` | 400 `bad_request` | A member the feed does not model, or one spelled differently. |
+        | `missing_member` | 400 `bad_request` | A required member is absent. |
+        | `invalid_member_type` | 400 `bad_request` | A member (or the body) has the wrong JSON type. |
+        | `invalid_limit` | 400 `bad_request` | `limit` is not an integer. |
+        | `invalid_sort` | 400 `bad_request` | `sort` is not `asc` or `desc`. |
+        | `invalid_cursor` | 400 `bad_request` | Cursor malformed, from another list or order, or its container was replaced. |
+        | `conflicting_filters` | 400 `bad_request` | `curator` together with `channel`. |
+        | `playlist_group_filter_removed` | 400 `bad_request` | Non-empty `playlist-group` filter. |
+        | `schema_invalid` | 400 `validation_error` | Fails the DP-1 schema (core and, when enabled, extensions). |
+        | `invalid_id` | 400 `invalid_id` or `bad_request` | A resource, item or Profile id that is not a UUID. |
+        | `invalid_timestamp` | 400 `invalid_timestamp` | `created` / `updated` missing, unparseable or in the future. |
+        | `slug_required` | 400 `bad_request` | No `slug`. |
+        | `item_id_required` | 400 `bad_request` | A playlist item without a UUID `id`. |
+        | `identity_mismatch` | 400 `bad_request` | PUT changes `id`, `slug` or `created`. |
+        | `no_references` | 400 `bad_request` | Channel lists no playlists. |
+        | `too_many_references` | 400 `bad_request` | Over the reference cap. |
+        | `references_too_large` | 400 `bad_request` | Resolved playlists over the byte budget. |
+        | `reference_uri_too_long` | 400 `bad_request` | A reference over 2048 bytes. |
+        | `reference_blocked` | 400 `bad_request` | A reference URL the feed will not fetch (not a public http(s) destination). |
+        | `reference_not_found` | 404 `not_found` | A reference to this feed's own playlist URL that holds nothing. |
+        | `reference_fetch_failed` | 500 `internal_error` | A remote reference could not be fetched. |
+        | `reference_invalid` | 500 `internal_error` | An empty or unusable reference, or a fetched playlist whose `id` is not a UUID. |
+        | `signatures_missing` | 401 `unauthorized`, 400 `signature_invalid` | No `signatures`. |
+        | `signature_invalid` | 400 `signature_verification_failed` or `signature_invalid` | A signature does not verify. |
+        | `unsupported_signature_algorithm` | 400 `signature_verification_failed` or `signature_invalid` | A signature entry uses an algorithm the feed cannot verify. |
+        | `owner_signature_missing` | 400 `signature_verification_failed` | Create without an owner-role signature from an owner key. |
+        | `ambiguous_owner` | 400 `bad_request` | No declared owners and more than one owner-role signature. |
+        | `not_resource_owner` | 403 `forbidden` | PUT/DELETE not signed, in the owner role, by a stored owner. |
+        | `owner_removed` | 403 `forbidden` | Replace drops a stored owner or owner declaration. |
+        | `owner_consent_required` | 403 `forbidden` | Replace adds an owner that did not sign the document. |
+        | `intent_invalid` | 400 `bad_request` | Mutation intent missing, or wrong action, target or `payloadHash`. |
+        | `intent_expired` | 400 `invalid_timestamp` | Intent `created` outside the freshness window (default 5 minutes). |
+        | `profile_route_read_only` | 400 `bad_request` | Write, `signers` or `?signer=` on the legacy DID path. |
+        | `invalid_profile_key` | 400 `bad_request` | `key` query is not a DID. |
+        | `profile_id_mismatch` | 400 `bad_request` | `entity.id` differs from the path id. |
+        | `profile_signer_not_accepted` | 403 `forbidden` | Not signed by `entity.key` or a trusted publisher. |
+        | `profile_stale` | 409 `conflict` | `updated` is not newer than the stored one. |
+        | `profile_signer_limit` | 409 `conflict` | The id holds the maximum number of self-signed signers. |
+        | `profile_not_accepted` | 400 `bad_request` | Profile refused for a cause not listed here. |
+        | `not_found` | 404 `not_found` | No such resource. |
+        | `id_taken` | 409 `conflict` | A live resource already has this `id`. |
+        | `slug_taken` | 409 `conflict` | A live resource already has this `slug`. |
+        | `already_exists` | 409 `conflict` | Another uniqueness rule. |
+        | `id_deleted` | 409 `conflict` | The `id` was deleted on this feed. |
+        | `concurrent_modification` | 409 `conflict` | The resource changed since it was authorized. |
+        | `internal_error` | 500 `internal_error` | Server fault. |
+      enum:
+        - route_not_found
+        - extensions_disabled
+        - payload_too_large
+        - body_unreadable
+        - invalid_json
+        - invalid_body
+        - unknown_member
+        - missing_member
+        - invalid_member_type
+        - invalid_limit
+        - invalid_sort
+        - invalid_cursor
+        - conflicting_filters
+        - playlist_group_filter_removed
+        - schema_invalid
+        - invalid_id
+        - invalid_timestamp
+        - slug_required
+        - item_id_required
+        - identity_mismatch
+        - too_many_references
+        - references_too_large
+        - reference_uri_too_long
+        - no_references
+        - reference_invalid
+        - reference_blocked
+        - reference_not_found
+        - reference_fetch_failed
+        - signatures_missing
+        - signature_invalid
+        - unsupported_signature_algorithm
+        - owner_signature_missing
+        - ambiguous_owner
+        - not_resource_owner
+        - owner_removed
+        - owner_consent_required
+        - intent_invalid
+        - intent_expired
+        - profile_route_read_only
+        - invalid_profile_key
+        - profile_id_mismatch
+        - profile_signer_not_accepted
+        - profile_stale
+        - profile_signer_limit
+        - profile_not_accepted
+        - not_found
+        - id_taken
+        - slug_taken
+        - already_exists
+        - id_deleted
+        - concurrent_modification
+        - internal_error
+
     ErrorResponse:
       type: object
       required:
         - error
+        - reason
         - message
       properties:
         error:
           type: string
           description: Error code
+        reason:
+          $ref: '#/components/schemas/ErrorReason'
         message:
           type: string
           description: Human-readable error message
@@ -1948,18 +2097,22 @@ components:
             validation:
               value:
                 error: bad_request
+                reason: invalid_member_type
                 message: Invalid input
             invalid_timestamp:
               value:
                 error: invalid_timestamp
+                reason: invalid_timestamp
                 message: Timestamp cannot be in the future
             invalid_id:
               value:
                 error: invalid_id
+                reason: invalid_id
                 message: ID must be a valid UUID
             signature_verification_failed:
               value:
                 error: signature_verification_failed
+                reason: signature_invalid
                 message: Signature cryptographic verification failed
 
     Unauthorized:
@@ -1970,6 +2123,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: unauthorized
+            reason: signatures_missing
             message: "missing authentication: request body must carry signatures"
 
     Forbidden:
@@ -1986,18 +2140,22 @@ components:
             not_owner:
               value:
                 error: forbidden
+                reason: not_resource_owner
                 message: request is not signed by an owner of the resource
             owner_wrong_role:
               value:
                 error: forbidden
+                reason: not_resource_owner
                 message: 'request is not signed by an owner of the resource: an owner key signed with a non-owner role (did:key:z6Mk… signed as "licensor"); the "curator" role is required'
             owner_removed:
               value:
                 error: forbidden
+                reason: owner_removed
                 message: 'owners cannot be removed from a resource: did:key:z6Mk…'
             owner_consent_required:
               value:
                 error: forbidden
+                reason: owner_consent_required
                 message: 'a new owner must sign the document in the owner role: did:key:z6Mk…'
 
     NotFound:
@@ -2008,6 +2166,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: not_found
+            reason: not_found
             message: Resource not found
 
     Conflict:
@@ -2020,6 +2179,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: conflict
+            reason: concurrent_modification
             message: the resource changed since it was authorized; re-read and retry
 
     CreateConflict:
@@ -2046,16 +2206,19 @@ components:
               summary: Live id collision — the resource already exists
               value:
                 error: conflict
+                reason: id_taken
                 message: a playlist with this id already exists
             liveSlugCollision:
               summary: Live slug collision — choose another slug
               value:
                 error: conflict
+                reason: slug_taken
                 message: a playlist with this slug already exists
             deletedId:
               summary: Tombstoned id — republish under a new id
               value:
                 error: conflict
+                reason: id_deleted
                 message: document id was deleted and cannot be reused
 
     PayloadTooLarge:
@@ -2070,6 +2233,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: payload_too_large
+            reason: payload_too_large
             message: request body exceeds the configured size limit
 
     ExtensionsDisabled:
@@ -2080,6 +2244,7 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: extensions_disabled
+            reason: extensions_disabled
             message: DP-1 extensions are disabled on this deployment
 
     InternalError:
@@ -2090,4 +2255,5 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
           example:
             error: internal_error
+            reason: internal_error
             message: An unexpected error occurred
