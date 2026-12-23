@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -133,19 +134,29 @@ func mustJSONRaw(v any) json.RawMessage {
 
 func validCreateReq() *models.PlaylistCreateRequest {
 	req := &models.PlaylistCreateRequest{
-		DPVersion: "1.1.0",
-		Title:     "Test playlist",
-		Slug:      "test-playlist",
-		Items: []playlist.PlaylistItem{
-			{ID: testItemID, Source: "https://example.com/item"},
-		},
+		Slug:       "test-playlist",
 		ID:         stringPtr("11111111-1111-1111-1111-111111111111"),
 		Created:    stringPtr(testCreatedRFC),
 		Curators:   []identity.Entity{{Name: "Curator", Key: testCuratorKid}},
 		Signatures: []playlist.Signature{testSig(testCuratorKid)},
 	}
-	req.Raw = mustJSONRaw(req)
+	req.Raw = playlistRaw(req, nil)
 	return req
+}
+
+// playlistRaw is the document bytes for req: its identity members plus the content members the feed
+// does not read, which overrides replace.
+func playlistRaw(req *models.PlaylistCreateRequest, overrides map[string]any) json.RawMessage {
+	doc := map[string]any{
+		"dpVersion": "1.1.0",
+		"title":     "Test playlist",
+		"items":     []playlist.PlaylistItem{{ID: testItemID, Source: "https://example.com/item"}},
+	}
+	if err := json.Unmarshal(mustJSONRaw(req), &doc); err != nil {
+		panic(err)
+	}
+	maps.Copy(doc, overrides)
+	return mustJSONRaw(doc)
 }
 
 func mustDecodeJSON[T any](t *testing.T, raw []byte, label string) T {
@@ -311,15 +322,13 @@ func TestCreatePlaylist_preservesItemDisplayAtWithExtensions(t *testing.T) {
 	mockDP1 := mocks.NewMockValidatorSigner(ctrl)
 	mockDP1.EXPECT().VerifyPlaylistSignatures(gomock.Any()).Return(true, nil, nil).AnyTimes()
 
+	items := []playlist.PlaylistItem{
+		{ID: "11111111-0000-0000-0000-000000000001", Source: "https://cdn.example.com/day1.html", DisplayAt: stringPtr("2026-07-21T00:00:00")},
+		{ID: "11111111-0000-0000-0000-000000000002", Source: "https://cdn.example.com/day2.html", DisplayAt: stringPtr("2026-07-22T00:00:00Z")},
+		{ID: "11111111-0000-0000-0000-000000000003", Source: "https://cdn.example.com/intro.html"},
+	}
 	req := &models.PlaylistCreateRequest{
-		DPVersion: "1.1.0",
-		Title:     "Daily",
-		Slug:      "daily",
-		Items: []playlist.PlaylistItem{
-			{ID: "11111111-0000-0000-0000-000000000001", Source: "https://cdn.example.com/day1.html", DisplayAt: stringPtr("2026-07-21T00:00:00")},
-			{ID: "11111111-0000-0000-0000-000000000002", Source: "https://cdn.example.com/day2.html", DisplayAt: stringPtr("2026-07-22T00:00:00Z")},
-			{ID: "11111111-0000-0000-0000-000000000003", Source: "https://cdn.example.com/intro.html"},
-		},
+		Slug:       "daily",
 		ID:         stringPtr("11111111-1111-1111-1111-111111111111"),
 		Created:    stringPtr(testCreatedRFC),
 		Curators:   []identity.Entity{{Key: testCuratorKid}},
@@ -362,7 +371,7 @@ func TestCreatePlaylist_preservesItemDisplayAtWithExtensions(t *testing.T) {
 		})
 
 	e := executor.New(mockStore, mockDP1, true, nil, "")
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"items": items}) // document bytes must reflect the final request
 	if _, err := e.CreatePlaylist(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +402,7 @@ func TestCreatePlaylist_preservesItemDisplayAtWithCoreValidation(t *testing.T) {
 	mockDP1.EXPECT().VerifyPlaylistSignatures(gomock.Any()).Return(true, nil, nil).AnyTimes()
 
 	req := validCreateReq()
-	req.Items = []playlist.PlaylistItem{
+	items := []playlist.PlaylistItem{
 		{ID: testItemID, Source: "https://cdn.example.com/day1.html", DisplayAt: stringPtr("2026-07-21T00:00:00")},
 	}
 	signed := []byte(`{"dpVersion":"1.1.0","items":[{"source":"https://cdn.example.com/day1.html","displayAt":"2026-07-21T00:00:00"}]}`)
@@ -405,7 +414,7 @@ func TestCreatePlaylist_preservesItemDisplayAtWithCoreValidation(t *testing.T) {
 	mockStore.EXPECT().CreatePlaylist(gomock.Any(), gomock.AssignableToTypeOf(uuid.UUID{}), gomock.Any(), gomock.Any()).Return(nil)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"items": items}) // document bytes must reflect the final request
 	out, err := e.CreatePlaylist(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
@@ -424,14 +433,14 @@ func TestCreatePlaylist_preservesItemInlineManifest(t *testing.T) {
 
 	manifest := inlineManifestJSON("manifest-1")
 	req := validCreateReq()
-	req.Items = []playlist.PlaylistItem{
+	items := []playlist.PlaylistItem{
 		{ID: "11111111-0000-0000-0000-000000000001", Source: "https://cdn.example.com/day1.html", InlineManifest: manifest},
 		{ID: "11111111-0000-0000-0000-000000000002", Source: "https://cdn.example.com/day2.html"},
 	}
 
 	var preSign []byte
 	signed := []byte(`{"dpVersion":"1.1.0","title":"Test playlist"}`)
-	parsed := playlist.Playlist{DPVersion: "1.1.0", Title: "Test playlist", Items: req.Items}
+	parsed := playlist.Playlist{DPVersion: "1.1.0", Title: "Test playlist", Items: items}
 	gomock.InOrder(
 		mockDP1.EXPECT().SignPlaylist(gomock.Any(), gomock.Any()).DoAndReturn(func(raw []byte, _ time.Time) ([]byte, error) {
 			preSign = append([]byte(nil), raw...)
@@ -442,7 +451,7 @@ func TestCreatePlaylist_preservesItemInlineManifest(t *testing.T) {
 	mockStore.EXPECT().CreatePlaylist(gomock.Any(), gomock.AssignableToTypeOf(uuid.UUID{}), gomock.Any(), gomock.Any()).Return(nil)
 
 	e := executor.New(mockStore, mockDP1, true, nil, "")
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"items": items}) // document bytes must reflect the final request
 	if _, err := e.CreatePlaylist(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -780,31 +789,6 @@ func TestCreatePlaylist_missingSlug(t *testing.T) {
 	}
 }
 
-func TestCreatePlaylist_itemMissingID(t *testing.T) {
-	t.Parallel()
-	ctrl := gomock.NewController(t)
-	e := executor.New(mocks.NewMockStore(ctrl), mocks.NewMockValidatorSigner(ctrl), false, nil, "")
-	req := validCreateReq()
-	req.Items = []playlist.PlaylistItem{{Source: "https://example.com/x"}}
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
-	if _, err := e.CreatePlaylist(context.Background(), req); !executor.IsInvalidSubmissionError(err) {
-		t.Fatalf("want invalid-submission (item id), got %v", err)
-	}
-}
-
-func TestReplacePlaylist_itemMissingID(t *testing.T) {
-	t.Parallel()
-	ctrl := gomock.NewController(t)
-	// requireItemIDs runs before the store is read, so no GetPlaylist expectation is needed.
-	e := executor.New(mocks.NewMockStore(ctrl), mocks.NewMockValidatorSigner(ctrl), false, nil, "")
-	req := validCreateReq()
-	req.Items = []playlist.PlaylistItem{{Source: "https://example.com/x"}}
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
-	if _, err := e.ReplacePlaylist(context.Background(), "keep-me", req, nil); !executor.IsInvalidSubmissionError(err) {
-		t.Fatalf("want invalid-submission (item id), got %v", err)
-	}
-}
-
 func TestDeletePlaylist(t *testing.T) {
 	t.Parallel()
 	ctrl := gomock.NewController(t)
@@ -1136,11 +1120,10 @@ func TestReplacePlaylist_success(t *testing.T) {
 
 	e := executor.New(mockStore, mockDP1, true, nil, "")
 	req := validCreateReq()
-	req.Title = "New title"
-	req.Items = []playlist.PlaylistItem{
+	items := []playlist.PlaylistItem{
 		{ID: testItemID, Source: "https://cdn.example.com/day1.html", DisplayAt: stringPtr("2026-07-21T00:00:00")},
 	}
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"title": "New title", "items": items}) // document bytes must reflect the final request
 	out, err := e.ReplacePlaylist(context.Background(), "keep-me", req, replaceIntent(models.IntentTargetPlaylist, id.String(), "test-playlist", testCuratorKid))
 	if err != nil {
 		t.Fatal(err)
@@ -1187,11 +1170,10 @@ func TestReplacePlaylist_withSignatures_success(t *testing.T) {
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	req := validCreateReq()
-	req.Title = "New title"
 	req.Signatures = []playlist.Signature{sig}
 	req.Curators = []identity.Entity{{Key: kid}}
 
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"title": "New title"}) // document bytes must reflect the final request
 	out, err := e.ReplacePlaylist(context.Background(), "keep-me", req, replaceIntent(models.IntentTargetPlaylist, id.String(), "test-playlist", testCuratorKid))
 	if err != nil {
 		t.Fatal(err)
@@ -1297,7 +1279,7 @@ func TestReplacePlaylist_preservesItemDisplayAtWithCoreValidation(t *testing.T) 
 	}, nil)
 
 	req := validCreateReq()
-	req.Items = []playlist.PlaylistItem{
+	items := []playlist.PlaylistItem{
 		{ID: testItemID, Source: "https://cdn.example.com/day1.html", DisplayAt: stringPtr("2026-07-21T00:00:00")},
 	}
 	signed := []byte(`{"dpVersion":"1.1.0","items":[{"source":"https://cdn.example.com/day1.html","displayAt":"2026-07-21T00:00:00"}]}`)
@@ -1309,7 +1291,7 @@ func TestReplacePlaylist_preservesItemDisplayAtWithCoreValidation(t *testing.T) 
 	mockStore.EXPECT().UpdatePlaylist(gomock.Any(), id.String(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil)
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
-	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
+	req.Raw = playlistRaw(req, map[string]any{"items": items}) // document bytes must reflect the final request
 	out, err := e.ReplacePlaylist(context.Background(), "daily", req, replaceIntent(models.IntentTargetPlaylist, id.String(), "test-playlist", testCuratorKid))
 	if err != nil {
 		t.Fatal(err)
@@ -1389,7 +1371,6 @@ func channelRefsReq(uris ...string) *models.ChannelCreateRequest {
 
 func validChannelCreateReq(slug string, uris ...string) *models.ChannelCreateRequest {
 	req := &models.ChannelCreateRequest{
-		Title:      "Channel title",
 		Slug:       slug,
 		Playlists:  uris,
 		ID:         stringPtr("44444444-4444-4444-4444-444444444444"),
@@ -1917,10 +1898,6 @@ func TestCreateChannel_remotePlaylistMustSatisfyPOSTIdentityRules(t *testing.T) 
 		{
 			name:   "missing slug is rejected rather than synthesized",
 			remote: &playlist.Playlist{ID: remoteID, Created: testCreatedRFC},
-		},
-		{
-			name:   "item without a UUID id",
-			remote: &playlist.Playlist{ID: remoteID, Slug: "remote", Created: testCreatedRFC, Items: []playlist.PlaylistItem{{Source: "https://x"}}},
 		},
 		{
 			name:   "created in the future",
@@ -2594,7 +2571,6 @@ func TestCreateChannel_playlistResolutionPreservesPerFetchTimeoutAcrossBatches(t
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	chReq := &models.ChannelCreateRequest{
-		Title:      "Second fetch batch",
 		Slug:       "second-fetch-batch",
 		Playlists:  playlists,
 		ID:         stringPtr("44444444-4444-4444-4444-444444444444"),
@@ -2783,7 +2759,6 @@ func TestReplaceChannel_success(t *testing.T) {
 	notifications := &recordingNotificationClient{}
 	e := executor.New(mockStore, mockDP1, true, nil, testPublicBase, executor.WithNotificationClient(notifications))
 	req := validChannelCreateReq("ch-slug", localPlaylistRef("pl2"))
-	req.Title = "New title"
 	req.Raw = mustJSONRaw(req) // document bytes must reflect the final request
 	out, err := e.ReplaceChannel(notifiedMutationContext(t), "ch-slug", req, replaceIntent(models.IntentTargetChannel, cid.String(), "ch-slug", testPublisherKid))
 	if err != nil {
@@ -2833,7 +2808,6 @@ func TestReplaceChannel_withSignatures_success(t *testing.T) {
 
 	e := executor.New(mockStore, mockDP1, true, nil, testPublicBase)
 	req := validChannelCreateReq("ch-slug", localPlaylistRef("pl2"))
-	req.Title = "New title"
 	req.Publisher = &identity.Entity{Key: pubKid}
 	req.Signatures = []playlist.Signature{{Kid: pubKid, Alg: "ed25519", Role: channels.RolePublisher, Sig: "sig"}}
 
@@ -3104,10 +3078,7 @@ func TestCreatePlaylistWithSignatures_success(t *testing.T) {
 	}
 
 	req := &models.PlaylistCreateRequest{
-		DPVersion:  "1.1.0",
-		Title:      "Test Playlist",
 		Slug:       "test-playlist",
-		Items:      []playlist.PlaylistItem{{ID: testItemID, Source: "https://example.com"}},
 		Curators:   []identity.Entity{{Key: kid}},
 		ID:         &id,
 		Created:    &created,
@@ -3155,10 +3126,7 @@ func TestCreatePlaylistWithSignatures_verificationFailure(t *testing.T) {
 	}
 
 	req := &models.PlaylistCreateRequest{
-		DPVersion:  "1.1.0",
-		Title:      "Test",
 		Slug:       "test",
-		Items:      []playlist.PlaylistItem{{ID: testItemID, Source: "https://example.com"}},
 		ID:         &id,
 		Created:    &created,
 		Signatures: []playlist.Signature{sig},
@@ -3250,8 +3218,7 @@ func TestReplacePlaylist_forwardsAuthorizedGeneration(t *testing.T) {
 
 	e := executor.New(mockStore, mockDP1, false, nil, "")
 	req := validCreateReq()
-	req.Title = "New title"
-	req.Raw = mustJSONRaw(req)
+	req.Raw = playlistRaw(req, map[string]any{"title": "New title"})
 	if _, err := e.ReplacePlaylist(context.Background(), "keep-me", req, replaceIntent(models.IntentTargetPlaylist, id.String(), "test-playlist", testCuratorKid)); err != nil {
 		t.Fatal(err)
 	}

@@ -49,9 +49,8 @@ func expectPlaylistReplace(t *testing.T, mockStore *mocks.MockStore, mockDP1 *mo
 	mockDP1.EXPECT().ValidatePlaylist(signed).Return(&parsed, nil).AnyTimes()
 
 	req := validCreateReq()
-	req.Title = "New title"
-	req.Items = []playlist.PlaylistItem{{ID: testItemID, Source: "https://cdn.example.com/day1.html"}}
-	req.Raw = mustJSONRaw(req)
+	items := []playlist.PlaylistItem{{ID: testItemID, Source: "https://cdn.example.com/day1.html"}}
+	req.Raw = playlistRaw(req, map[string]any{"title": "New title", "items": items})
 	return req, replaceIntent(models.IntentTargetPlaylist, memberTestPlaylistID.String(), "test-playlist", testCuratorKid)
 }
 

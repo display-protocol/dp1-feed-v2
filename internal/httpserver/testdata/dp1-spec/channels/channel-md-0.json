@@ -1,0 +1,59 @@
+{
+  "id": "385f79b6-a45f-4c1c-8080-e93a192adccc",
+  "slug": "generative-geometry-2025",
+  "title": "Generative Geometry",
+  "version": "1.0.0",
+  "curators": [
+    {
+      "name": "Alice Example",
+      "key": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+      "url": "https://alice.example.com"
+    },
+    {
+      "name": "Bob Collaborator",
+      "key": "did:key:z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2rqqC2DoEvwW"
+    },
+    {
+      "name": "Guest Curator",
+      "key": "did:key:z6Mkf5rGMoatrSj1f4CyvuHBeXJELe9RPdzo2rqqC2DoEvwW"
+    }
+  ],
+  "publisher": {
+    "name": "Example Institution",
+    "key": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+    "url": "https://example.com"
+  },
+  "summary": "Exploring procedural form through generative algorithms…",
+  "coverImage": "ipfs://bafybeig.../cover.jpg",
+  "playlists": [
+    "https://feed.example.com/geom-p1/playlist.json",
+    "https://feed.example.com/geom-p2/playlist.json"
+  ],
+  "created": "2025-05-20T00:00:00Z",
+  "signatures": [
+    {
+      "alg": "ed25519",
+      "kid": "did:key:z6Mkj3sR9KqWxYBBWHut3Hfadd9jSwuBV8xRoAnwWsdvkpQA",
+      "ts": "2025-10-17T11:45:00Z",
+      "payload_hash": "sha256:0f4c0d87a1b2c3d4e5f6071829a1b2c3d4e5f6071829a1b2",
+      "role": "feed",
+      "sig": "W1a6bW8sNd6kIqM1R1c0wfHAs2l4iWuJwPw2j7Bp8eT"
+    },
+    {
+      "alg": "ed25519",
+      "kid": "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+      "ts": "2025-10-17T12:00:00Z",
+      "payload_hash": "sha256:0f4c0d87a1b2c3d4e5f6071829a1b2c3d4e5f6071829a1b2",
+      "role": "curator",
+      "sig": "X2b7cX2sOe7lJrN2R2d1xgIBt2m5jXvKxQx3k8Cq9fU"
+    },
+    {
+      "alg": "ed25519",
+      "kid": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+      "ts": "2025-10-17T12:15:00Z",
+      "payload_hash": "sha256:0f4c0d87a1b2c3d4e5f6071829a1b2c3d4e5f6071829a1b2",
+      "role": "publisher",
+      "sig": "Y7d3aY9tPf2mKsO3S5e2yhJCu3n6kYwLyRy4l9Dr0gV"
+    }
+  ]
+}

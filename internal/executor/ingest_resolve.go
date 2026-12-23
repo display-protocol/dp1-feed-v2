@@ -13,6 +13,7 @@ import (
 
 	"github.com/display-protocol/dp1-feed-v2/internal/fetcher"
 	"github.com/display-protocol/dp1-feed-v2/internal/store"
+	"github.com/display-protocol/dp1-feed-v2/internal/utils"
 )
 
 // Channel ingest: each string in the document's "playlists" array becomes a store.IngestedPlaylist row.
@@ -216,9 +217,6 @@ func (e *impl) resolveOnePlaylistRef(ctx context.Context, uri string) (store.Ing
 	if err != nil {
 		return store.IngestedPlaylist{}, fmt.Errorf("playlist %q: %w", uri, err)
 	}
-	if err := requireItemIDs(p.Items); err != nil {
-		return store.IngestedPlaylist{}, fmt.Errorf("playlist %q: %w", uri, err)
-	}
 	if _, err := parseUserProvidedCreated(&p.Created); err != nil {
 		return store.IngestedPlaylist{}, fmt.Errorf("playlist %q: %w", uri, err)
 	}
@@ -238,7 +236,7 @@ func playlistIDFromBody(body []byte) (uuid.UUID, bool) {
 	var probe struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(body, &probe); err != nil {
+	if err := utils.UnmarshalExact(body, &probe); err != nil {
 		return uuid.UUID{}, false
 	}
 	id, err := uuid.Parse(strings.TrimSpace(probe.ID))

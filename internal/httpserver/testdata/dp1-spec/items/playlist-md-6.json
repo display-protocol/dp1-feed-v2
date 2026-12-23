@@ -1,0 +1,12 @@
+{
+  "title": "Study in Blue",
+  "source": "https://example.com/art/blue.html",
+  "displayAt": "2026-07-21T00:00:00Z",
+  "note": {
+    "text": "Curated by Casey Reas."
+  },
+  "display": {
+    "scaling": "fit",
+    "loop": true
+  }
+}

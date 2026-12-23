@@ -135,49 +135,100 @@ func TestIntegration_SignedPlaylist_VerbatimRoundTrip(t *testing.T) {
 	}
 }
 
-// TestIntegration_SignedPlaylist_UnknownFieldRejected is the ff-cli#107 trigger: a signed document
-// carrying a member the request model does not describe is rejected up front with the field named,
-// instead of being silently stripped and failing signature verification later.
-func TestIntegration_SignedPlaylist_UnknownFieldRejected(t *testing.T) {
+// TestIntegration_SignedPlaylist_UnknownMembersPreserved: DP-1 schemas are open, so members the feed and
+// dp1-go do not know are part of the signed document and must be stored and served. A case variant of a
+// defined member ("Curators", "Visibility", "Signatures") is one of them: it must not be read as that
+// member, or it would change who owns the playlist, whether it is listed, or what is signed.
+func TestIntegration_SignedPlaylist_UnknownMembersPreserved(t *testing.T) {
 	srv := newIntegrationServer(t)
 
-	unsigned := []byte(`{"dpVersion":"1.1.0","id":"eeeeeeee-2222-4333-8444-555555555555","slug":"unknown-field",` +
-		`"title":"ff-cli shaped","created":"2026-01-02T03:04:05Z",` +
-		`"curators":[{"key":"KID"}],` +
+	const id = "eeeeeeee-2222-4333-8444-555555555555"
+	unsigned := []byte(`{"dpVersion":"1.1.0","id":"` + id + `","slug":"unknown-members",` +
+		`"title":"Unknown members","created":"2026-01-02T03:04:05Z","curators":[{"name":"n","key":"KID","extra":1}],` +
+		`"Curators":[{"key":"did:key:other"}],"Visibility":"unlisted","Signatures":"text","x-vendor":{"a":[1]},` +
 		`"items":[{"id":"b1b1b1b1-2222-4333-8444-555555555555","source":"https://cdn.example.com/a.html","created":"2026-01-01T00:00:00Z"}]}`)
-	signed, kid := signWithNewKey(t, unsigned, playlist.RoleCurator)
-	signed = []byte(strings.Replace(string(signed), "KID", kid, 1))
-
-	body := doRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusBadRequest)
-	var resp ErrorResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
+	// The kid sits inside the signed bytes, so it is substituted before signing.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Error != "bad_request" || resp.Message != `json: unknown field "created"` {
-		t.Fatalf("want bad_request naming the unknown field, got %+v", resp)
+	kid, err := dp1sign.Ed25519DIDKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := signWith(t, priv, []byte(strings.Replace(string(unsigned), "KID", kid, 1)), playlist.RoleCurator)
+
+	createdRaw := mustDoRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusCreated)
+	got := mustDoRaw(t, srv, http.MethodGet, "/api/v1/playlists/"+id, nil, http.StatusOK)
+	for label, raw := range map[string][]byte{"POST": createdRaw, "GET": got} {
+		if ok, failed, err := dp1sign.VerifyPlaylistSignatures(raw); err != nil || !ok {
+			t.Fatalf("%s: signatures do not verify: ok=%v failed=%+v err=%v body=%s", label, ok, failed, err, raw)
+		}
+		assertSameMembers(t, label, signed, raw)
+	}
+	// "Visibility" is not "visibility": the playlist is listed.
+	list := mustDoRaw(t, srv, http.MethodGet, "/api/v1/playlists?limit=100", nil, http.StatusOK)
+	if !strings.Contains(string(list), id) {
+		t.Fatalf("playlist missing from the directory: %s", list)
 	}
 }
 
-// TestIntegration_SignedPlaylist_ItemIDRequired: the item index keys rows by items[].id, and a signed
-// document cannot be edited to add one, so the feed refuses it up front rather than minting an id that
-// would orphan the signature.
-func TestIntegration_SignedPlaylist_ItemIDRequired(t *testing.T) {
+// TestIntegration_SignedPlaylist_ItemIDsOptionalAndRepeatable: DP-1 makes items[].id optional and does not
+// require it to be unique, so the item index is keyed by position.
+func TestIntegration_SignedPlaylist_ItemIDsOptionalAndRepeatable(t *testing.T) {
 	srv := newIntegrationServer(t)
 
-	unsigned := []byte(`{"dpVersion":"1.1.0","id":"abcdef01-2222-4333-8444-555555555555","slug":"no-item-id",` +
-		`"title":"No item id","created":"2026-01-02T03:04:05Z",` +
-		`"curators":[{"key":"KID"}],` +
-		`"items":[{"source":"https://cdn.example.com/a.html"}]}`)
-	signed, kid := signWithNewKey(t, unsigned, playlist.RoleCurator)
-	signed = []byte(strings.Replace(string(signed), "KID", kid, 1))
+	const (
+		id  = "abcdef01-2222-4333-8444-555555555555"
+		dup = "c2c2c2c2-2222-4333-8444-555555555555"
+	)
+	unsigned := []byte(`{"dpVersion":"1.1.0","id":"` + id + `","slug":"item-ids",` +
+		`"title":"Item ids","created":"2026-01-02T03:04:05Z","items":[` +
+		`{"source":"https://cdn.example.com/a.html"},` +
+		`{"id":"` + dup + `","source":"https://cdn.example.com/b.html"},` +
+		`{"source":"https://cdn.example.com/c.html"},` +
+		`{"id":"` + dup + `","source":"https://cdn.example.com/d.html"}]}`)
+	signed, _ := signWithNewKey(t, unsigned, playlist.RoleCurator)
+	mustDoRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusCreated)
 
-	body := doRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusBadRequest)
-	var resp ErrorResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		t.Fatal(err)
+	// Every item is listed once, in document order, across pages.
+	var sources []string
+	cursor := ""
+	for range 10 {
+		var page struct {
+			Items  []playlist.PlaylistItem `json:"items"`
+			Cursor string                  `json:"cursor"`
+		}
+		mustDoJSON(t, srv, http.MethodGet, "/api/v1/playlist-items?limit=1&cursor="+cursor, nil, http.StatusOK, &page)
+		for _, it := range page.Items {
+			sources = append(sources, strings.TrimPrefix(it.Source, "https://cdn.example.com/"))
+		}
+		if cursor = page.Cursor; cursor == "" {
+			break
+		}
 	}
-	if resp.Error != "bad_request" || !strings.Contains(resp.Message, "items[0]") {
-		t.Fatalf("want bad_request naming the item, got %+v", resp)
+	if got := strings.Join(sources, ","); got != "a.html,b.html,c.html,d.html" {
+		t.Fatalf("paged items = %s", got)
+	}
+
+	// A repeated id answers with its first position.
+	one := mustDoRaw(t, srv, http.MethodGet, "/api/v1/playlist-items/"+dup, nil, http.StatusOK)
+	if !strings.Contains(string(one), "b.html") {
+		t.Fatalf("item lookup = %s", one)
+	}
+}
+
+// TestIntegration_SignedPlaylist_UnstorableText: jsonb cannot hold U+0000, so such a document is refused
+// with a reason instead of failing in the database.
+func TestIntegration_SignedPlaylist_UnstorableText(t *testing.T) {
+	srv := newIntegrationServer(t)
+
+	signed, _ := signWithNewKey(t, []byte(`{"dpVersion":"1.1.0","id":"abcdef02-2222-4333-8444-555555555555",`+
+		`"slug":"nul-text","title":"t","x-note":"\u0000","created":"2026-01-02T03:04:05Z",`+
+		`"items":[{"source":"https://cdn.example.com/a.html"}]}`), playlist.RoleCurator)
+	body := mustDoRaw(t, srv, http.MethodPost, "/api/v1/playlists", json.RawMessage(signed), http.StatusBadRequest)
+	if !strings.Contains(string(body), `"reason":"unstorable_text"`) {
+		t.Fatalf("body = %s", body)
 	}
 }
 

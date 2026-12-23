@@ -317,9 +317,6 @@ func (e *impl) CreatePlaylist(ctx context.Context, req *models.PlaylistCreateReq
 	if err != nil {
 		return nil, err
 	}
-	if err := requireItemIDs(req.Items); err != nil {
-		return nil, err
-	}
 	if err := e.verifyPlaylistOwnerSignatures(req.Raw, req.Signatures, req.Curators); err != nil {
 		return nil, fmt.Errorf("curator signature verification: %w", err)
 	}
@@ -356,6 +353,9 @@ func (e *impl) signAndValidatePlaylist(raw []byte) ([]byte, *playlist.Playlist, 
 
 // parseValidatedPlaylist runs dp1-go ParseAndValidate for core or core+extension, returning the typed playlist.
 func (e *impl) parseValidatedPlaylist(raw []byte) (*playlist.Playlist, error) {
+	if err := requireStorableText(raw); err != nil {
+		return nil, err
+	}
 	if e.extensionsEnabled {
 		return e.dp1.ValidatePlaylistWithExtension(raw)
 	}
@@ -395,14 +395,10 @@ func (e *impl) ListPlaylists(ctx context.Context, limit int, cursor string, sort
 // Owner-bound, identity-immutable, owner-monotone: signatures[] is required; the document's id, slug and
 // created must EQUAL the stored row's (validated by mustMatchStored, never substituted — substituting
 // would change bytes the client signed); the owner set may grow (each added key signing as curator) but
-// never shrink, and a stored curators[] declaration may not be omitted; every item must carry a UUID id;
-// all signatures must verify over the submitted bytes; and at least one must be a stored owner signing
+// never shrink, and a stored curators[] declaration may not be omitted; all signatures must verify over the submitted bytes; and at least one must be a stored owner signing
 // as curator. See ownership.go.
 func (e *impl) ReplacePlaylist(ctx context.Context, idOrSlug string, req *models.PlaylistReplaceRequest, intent *models.SignedIntent) (*store.PlaylistRecord, error) {
 	if err := requireSignatures(req.Signatures); err != nil {
-		return nil, err
-	}
-	if err := requireItemIDs(req.Items); err != nil {
 		return nil, err
 	}
 
@@ -645,6 +641,9 @@ func (e *impl) signAndValidateChannel(raw []byte) ([]byte, *channels.Channel, er
 	signed, err := e.dp1.SignChannel(raw, time.Now())
 	if err != nil {
 		return nil, nil, fmt.Errorf("feed sign: %w", err)
+	}
+	if err := requireStorableText(signed); err != nil {
+		return nil, nil, err
 	}
 	ch, err := e.dp1.ValidateChannel(signed)
 	if err != nil {

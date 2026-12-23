@@ -47,7 +47,7 @@ func bindDeleteRequest(c *gin.Context) (*models.SignedDeleteRequest, error) {
 		return nil, err
 	}
 	var req models.SignedDeleteRequest
-	if err := decodeDocument(raw, &req); err != nil {
+	if err := decodeEnvelope(raw, &req); err != nil {
 		return nil, err
 	}
 	req.Raw = raw

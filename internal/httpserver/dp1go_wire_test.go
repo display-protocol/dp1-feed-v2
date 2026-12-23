@@ -14,7 +14,6 @@ import (
 	"go.uber.org/zap/zaptest"
 
 	"github.com/display-protocol/dp1-feed-v2/internal/mocks"
-	"github.com/display-protocol/dp1-feed-v2/internal/models"
 	"github.com/display-protocol/dp1-feed-v2/internal/store"
 )
 
@@ -53,31 +52,4 @@ func TestPlaylistItemRoutes_serveStoredBytes(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Body.String(), stored)
 	})
-}
-
-// identity.Thumbnail has its own UnmarshalJSON (it accepts every spelling of an integer), and a custom
-// unmarshaler escapes the decoder's DisallowUnknownFields. The strict-member guarantee inside a
-// thumbnail therefore rests on checkExactMembers alone; this pins both halves.
-func TestDecodeDocument_thumbnailIntegerSpellingsAndStrictness(t *testing.T) {
-	body := func(thumbnail string) []byte {
-		return []byte(`{"dpVersion":"1.1.0","title":"t","items":[],"curators":[{"name":"n","avatar":` + thumbnail + `}]}`)
-	}
-
-	for _, spelling := range []string{`100`, `100.0`, `1e2`} {
-		var req models.PlaylistCreateRequest
-		require.NoError(t, decodeDocument(body(`{"uri":"https://example.com/a.png","w":`+spelling+`}`), &req), spelling)
-		require.Len(t, req.Curators, 1)
-		require.NotNil(t, req.Curators[0].Avatar)
-		require.NotNil(t, req.Curators[0].Avatar.W)
-		assert.Equal(t, 100, *req.Curators[0].Avatar.W, spelling)
-	}
-
-	for name, thumbnail := range map[string]string{
-		"unknown member":  `{"uri":"https://example.com/a.png","alt":"x"}`,
-		"misspelled case": `{"uri":"https://example.com/a.png","W":100}`,
-		"fraction":        `{"uri":"https://example.com/a.png","w":100.5}`,
-	} {
-		var req models.PlaylistCreateRequest
-		assert.Error(t, decodeDocument(body(thumbnail), &req), name)
-	}
 }

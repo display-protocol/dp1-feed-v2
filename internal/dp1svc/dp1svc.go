@@ -13,6 +13,8 @@ import (
 	"github.com/display-protocol/dp1-go/extension/channels"
 	"github.com/display-protocol/dp1-go/playlist"
 	"github.com/display-protocol/dp1-go/sign"
+
+	"github.com/display-protocol/dp1-feed-v2/internal/utils"
 )
 
 // ValidatorSigner validates playlist JSON and signs with v1.1+ multi-signature (feed role).
@@ -109,7 +111,7 @@ func mergeSignaturesReplacingPriorFeedSig(raw []byte, newSig playlist.Signature)
 	var doc struct {
 		Signatures []playlist.Signature `json:"signatures"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := utils.UnmarshalExact(raw, &doc); err != nil {
 		return nil, fmt.Errorf("signatures merge: %w", err)
 	}
 	out := make([]playlist.Signature, 0, len(doc.Signatures)+1)

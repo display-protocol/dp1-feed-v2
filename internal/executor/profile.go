@@ -29,7 +29,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,6 +40,7 @@ import (
 	"github.com/display-protocol/dp1-go/profile"
 
 	"github.com/display-protocol/dp1-feed-v2/internal/store"
+	"github.com/display-protocol/dp1-feed-v2/internal/utils"
 )
 
 // Profile errors. Each maps to one HTTP status in httpserver.mapExecutorError.
@@ -342,7 +342,7 @@ func profileSignatures(raw []byte) []playlist.Signature {
 	var doc struct {
 		Signatures []playlist.Signature `json:"signatures"`
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := utils.UnmarshalExact(raw, &doc); err != nil {
 		return nil
 	}
 	return doc.Signatures

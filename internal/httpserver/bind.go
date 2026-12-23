@@ -14,22 +14,19 @@ import (
 	"github.com/gin-gonic/gin/binding"
 
 	"github.com/display-protocol/dp1-feed-v2/internal/models"
+	"github.com/display-protocol/dp1-feed-v2/internal/utils"
 )
 
-// Request bodies are decoded strictly: a JSON member that no request field models is a 400, never
-// silently dropped. Every write is signature-authorized, and a dropped member changes the bytes the
-// client signed and orphans its signature (DP-1 §7.1 signs the entire document). So: reject, and name
-// the field, rather than silently discarding data the client sent.
+// Two kinds of body, decoded two ways.
 //
-// This is a process-wide gin setting.
+// A DP-1 document (playlist, channel) is the client's signed bytes, and its schemas are open: the feed
+// adds no member rule of its own. It reads only what it needs, by exact member name, and hands the bytes
+// on unchanged; dp1-go judges the shape.
 //
-// Coupling to be aware of: "unknown" means unknown to the request models in internal/models and the
-// dp1-go structs they embed, not to the DP-1 JSON Schema (whose core leaves additionalProperties open).
-// gin's setting does not reach inside a type with its own UnmarshalJSON (identity.Thumbnail since
-// dp1-go v0.9.0, for one), so checkExactMembers is what holds the rule there; do not remove it as redundant.
-// The feed is therefore stricter than the spec, by decision. The request models must stay a superset of
-// the dp1-go document structs, or a dp1-go upgrade that adds a schema member would turn into 400s for
-// every signed client; internal/models/coverage_test.go pins that superset.
+// The feed's own envelopes (mutation intent, {document, authorization} wrapper) are this API's shapes, not
+// DP-1 documents, and are decoded strictly: an unknown or misspelled member is a 400, never dropped.
+//
+// This is a process-wide gin setting; only the envelopes go through gin's decoder.
 func init() {
 	binding.EnableDecoderDisallowUnknownFields = true
 }
@@ -38,9 +35,9 @@ func init() {
 // after the first and the signer would later fail on the remainder as an internal error.
 var errTrailingBody = errors.New("request body must be exactly one JSON document")
 
-// bindDocument decodes the body into dst (strict decode + `binding:"required"` validation) and returns
-// the exact bytes received. The executor verifies, co-signs and stores those bytes verbatim and only
-// reads dst (identity projections, owner checks); it never rebuilds the document from decoded fields.
+// bindDocument reads a DP-1 document body into dst and returns the exact bytes received. The executor
+// verifies, co-signs and stores those bytes verbatim and only reads dst (identity projections, owner
+// checks); it never rebuilds the document from decoded fields.
 func bindDocument(c *gin.Context, dst any) (json.RawMessage, error) {
 	raw, err := c.GetRawData()
 	if err != nil {
@@ -52,14 +49,22 @@ func bindDocument(c *gin.Context, dst any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// decodeDocument strictly decodes raw into dst without reading the request: an unknown or misspelled
-// member, or more than one JSON value, is an error rather than a silent drop.
+// decodeDocument reads the members dst declares out of a DP-1 document, by exact name, ignoring the rest.
 func decodeDocument(raw []byte, dst any) error {
 	if !json.Valid(raw) {
 		return errTrailingBody
 	}
+	return utils.UnmarshalExact(raw, dst)
+}
+
+// decodeEnvelope strictly decodes one of the feed's own envelopes: an unknown or misspelled member, or
+// more than one JSON value, is an error rather than a silent drop.
+func decodeEnvelope(raw []byte, dst any) error {
+	if !json.Valid(raw) {
+		return errTrailingBody
+	}
 	// encoding/json matches member names case-insensitively even with DisallowUnknownFields, so
-	// "Summary" would silently bind to summary. Check exact spellings first.
+	// "Action" would silently bind to action. Check exact spellings first.
 	if err := checkExactMembers(raw, reflect.TypeOf(dst)); err != nil {
 		return err
 	}
@@ -71,8 +76,7 @@ func decodeDocument(raw []byte, dst any) error {
 // Both halves are kept as the exact bytes received. The document bytes are what the executor verifies,
 // co-signs and stores verbatim; the authorization bytes are what the intent's own signature covers. A
 // re-encode of either would change what was signed, so neither is ever rebuilt from decoded fields.
-// Each half is decoded strictly in its own right, so an unknown member inside the document or the
-// intent is still a 400 naming the field.
+// The wrapper and the intent are decoded strictly; the document is read as POST reads it.
 func bindSignedReplace(c *gin.Context, doc any) (json.RawMessage, *models.SignedIntent, error) {
 	raw, err := c.GetRawData()
 	if err != nil {
@@ -98,7 +102,7 @@ func bindSignedReplace(c *gin.Context, doc any) (json.RawMessage, *models.Signed
 		return nil, nil, err
 	}
 	var intent models.SignedIntent
-	if err := decodeDocument(wrapper.Authorization, &intent); err != nil {
+	if err := decodeEnvelope(wrapper.Authorization, &intent); err != nil {
 		return nil, nil, err
 	}
 	intent.Raw = wrapper.Authorization
