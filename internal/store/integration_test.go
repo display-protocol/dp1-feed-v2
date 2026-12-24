@@ -153,8 +153,8 @@ func TestIntegration_PlaylistCRUD_and_List(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("expected 1 item after create, got %d", len(items))
 	}
-	if items[0].ItemID.UUID != itemID {
-		t.Fatalf("wrong item_id: %v", items[0].ItemID.UUID)
+	if items[0].ItemID != itemID {
+		t.Fatalf("wrong item_id: %v", items[0].ItemID)
 	}
 	if items[0].Position != 0 {
 		t.Fatalf("expected position 0, got %d", items[0].Position)
@@ -185,8 +185,8 @@ func TestIntegration_PlaylistCRUD_and_List(t *testing.T) {
 	if len(itemsAfterUpdate) != 1 {
 		t.Fatalf("expected 1 item after update, got %d", len(itemsAfterUpdate))
 	}
-	if itemsAfterUpdate[0].ItemID.UUID != updatedItemID {
-		t.Fatalf("item_id after update: %v", itemsAfterUpdate[0].ItemID.UUID)
+	if itemsAfterUpdate[0].ItemID != updatedItemID {
+		t.Fatalf("item_id after update: %v", itemsAfterUpdate[0].ItemID)
 	}
 	wantAfterItem := playlist.PlaylistItem{ID: updatedItemID.String(), Source: "https://y"}
 	assertDeepEqual(t, "item body after update", wantAfterItem, itemOf(t, itemsAfterUpdate[0].Item))
@@ -435,8 +435,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if len(all) != 5 {
 			t.Fatalf("list all: want 5 items, got %d", len(all))
 		}
-		if all[0].ItemID.UUID != iid1 || all[1].ItemID.UUID != iid2 || all[2].ItemID.UUID != iid3 || all[3].ItemID.UUID != iid4 || all[4].ItemID.UUID != iid5 {
-			t.Fatalf("asc order wrong: %v, %v, %v, %v, %v", all[0].ItemID.UUID, all[1].ItemID.UUID, all[2].ItemID.UUID, all[3].ItemID.UUID, all[4].ItemID.UUID)
+		if all[0].ItemID != iid1 || all[1].ItemID != iid2 || all[2].ItemID != iid3 || all[3].ItemID != iid4 || all[4].ItemID != iid5 {
+			t.Fatalf("asc order wrong: %v, %v, %v, %v, %v", all[0].ItemID, all[1].ItemID, all[2].ItemID, all[3].ItemID, all[4].ItemID)
 		}
 		if all[0].PlaylistID != pid1 {
 			t.Fatalf("first item playlist_id: want %v, got %v", pid1, all[0].PlaylistID)
@@ -467,8 +467,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if len(all) != 5 {
 			t.Fatalf("list all desc: want 5 items, got %d", len(all))
 		}
-		if all[0].ItemID.UUID != iid5 || all[1].ItemID.UUID != iid4 || all[2].ItemID.UUID != iid3 || all[3].ItemID.UUID != iid2 || all[4].ItemID.UUID != iid1 {
-			t.Fatalf("desc order wrong: %v, %v, %v, %v, %v", all[0].ItemID.UUID, all[1].ItemID.UUID, all[2].ItemID.UUID, all[3].ItemID.UUID, all[4].ItemID.UUID)
+		if all[0].ItemID != iid5 || all[1].ItemID != iid4 || all[2].ItemID != iid3 || all[3].ItemID != iid2 || all[4].ItemID != iid1 {
+			t.Fatalf("desc order wrong: %v, %v, %v, %v, %v", all[0].ItemID, all[1].ItemID, all[2].ItemID, all[3].ItemID, all[4].ItemID)
 		}
 	})
 
@@ -487,8 +487,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if cur1 == "" {
 			t.Fatal("page1: expected non-empty cursor")
 		}
-		if page1[0].ItemID.UUID != iid1 || page1[1].ItemID.UUID != iid2 {
-			t.Fatalf("page1 items: %v, %v", page1[0].ItemID.UUID, page1[1].ItemID.UUID)
+		if page1[0].ItemID != iid1 || page1[1].ItemID != iid2 {
+			t.Fatalf("page1 items: %v, %v", page1[0].ItemID, page1[1].ItemID)
 		}
 
 		page2, cur2, err := st.ListPlaylistItems(ctx, &store.ListPlaylistItemsParams{
@@ -505,8 +505,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if cur2 == "" {
 			t.Fatal("page2: expected non-empty cursor")
 		}
-		if page2[0].ItemID.UUID != iid3 || page2[1].ItemID.UUID != iid4 {
-			t.Fatalf("page2 items: %v, %v", page2[0].ItemID.UUID, page2[1].ItemID.UUID)
+		if page2[0].ItemID != iid3 || page2[1].ItemID != iid4 {
+			t.Fatalf("page2 items: %v, %v", page2[0].ItemID, page2[1].ItemID)
 		}
 
 		page3, cur3, err := st.ListPlaylistItems(ctx, &store.ListPlaylistItemsParams{
@@ -523,8 +523,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if cur3 != "" {
 			t.Fatalf("page3: expected empty cursor (last page), got %q", cur3)
 		}
-		if page3[0].ItemID.UUID != iid5 {
-			t.Fatalf("page3 items: %v", page3[0].ItemID.UUID)
+		if page3[0].ItemID != iid5 {
+			t.Fatalf("page3 items: %v", page3[0].ItemID)
 		}
 	})
 
@@ -533,8 +533,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if one.ItemID.UUID != iid2 {
-			t.Fatalf("ItemID: want %v, got %v", iid2, one.ItemID.UUID)
+		if one.ItemID != iid2 {
+			t.Fatalf("ItemID: want %v, got %v", iid2, one.ItemID)
 		}
 		if one.PlaylistID != pid1 {
 			t.Fatalf("PlaylistID: want %v, got %v", pid1, one.PlaylistID)
@@ -596,9 +596,9 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if len(filtered) != 3 {
 			t.Fatalf("channel filtered: want 3 items (pl2 has 1, pl3 has 2), got %d", len(filtered))
 		}
-		if filtered[0].ItemID.UUID != iid3 || filtered[1].ItemID.UUID != iid4 || filtered[2].ItemID.UUID != iid5 {
+		if filtered[0].ItemID != iid3 || filtered[1].ItemID != iid4 || filtered[2].ItemID != iid5 {
 			t.Fatalf("channel filtered items: want [%v, %v, %v], got [%v, %v, %v]",
-				iid3, iid4, iid5, filtered[0].ItemID.UUID, filtered[1].ItemID.UUID, filtered[2].ItemID.UUID)
+				iid3, iid4, iid5, filtered[0].ItemID, filtered[1].ItemID, filtered[2].ItemID)
 		}
 
 		filteredBySlug, _, err := st.ListPlaylistItems(ctx, &store.ListPlaylistItemsParams{
@@ -626,8 +626,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if items[0].Position != 0 || items[1].Position != 1 {
 			t.Fatalf("positions: want [0, 1], got [%d, %d]", items[0].Position, items[1].Position)
 		}
-		if items[0].ItemID.UUID != iid1 || items[1].ItemID.UUID != iid2 {
-			t.Fatalf("GetPlaylistItems order: want [%v, %v], got [%v, %v]", iid1, iid2, items[0].ItemID.UUID, items[1].ItemID.UUID)
+		if items[0].ItemID != iid1 || items[1].ItemID != iid2 {
+			t.Fatalf("GetPlaylistItems order: want [%v, %v], got [%v, %v]", iid1, iid2, items[0].ItemID, items[1].ItemID)
 		}
 	})
 
@@ -636,8 +636,8 @@ func TestIntegration_ListPlaylistItems_and_GetPlaylistItem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.ItemID.UUID != iid4 {
-			t.Errorf("ItemID: want %v, got %v", iid4, rec.ItemID.UUID)
+		if rec.ItemID != iid4 {
+			t.Errorf("ItemID: want %v, got %v", iid4, rec.ItemID)
 		}
 		if rec.PlaylistID != pid3 {
 			t.Errorf("PlaylistID: want %v, got %v", pid3, rec.PlaylistID)
@@ -746,7 +746,7 @@ func TestIntegration_Channel_duplicatePlaylists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPlaylistItems: %v", err)
 	}
-	if len(items) != 1 || items[0].ItemID.UUID != itemID {
+	if len(items) != 1 || items[0].ItemID != itemID {
 		t.Fatalf("item index for deduplicated playlist: %+v", items)
 	}
 }
@@ -793,7 +793,7 @@ func TestIntegration_ChannelIngestNeverModifiesExistingPlaylist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPlaylistItems after create ingest: %v", err)
 	}
-	if len(items) != 1 || items[0].ItemID.UUID != originalItemID {
+	if len(items) != 1 || items[0].ItemID != originalItemID {
 		t.Fatalf("item index after create ingest: %+v", items)
 	}
 	before, err := st.GetPlaylist(ctx, playlistID.String())
@@ -839,7 +839,7 @@ func TestIntegration_ChannelIngestNeverModifiesExistingPlaylist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetPlaylistItems after re-ingest: %v", err)
 	}
-	if len(items) != 1 || items[0].ItemID.UUID != originalItemID {
+	if len(items) != 1 || items[0].ItemID != originalItemID {
 		t.Fatalf("ingest rebuilt the item index: %+v", items)
 	}
 	if _, err := st.GetPlaylistItem(ctx, spoofItemID); !errors.Is(err, store.ErrNotFound) {

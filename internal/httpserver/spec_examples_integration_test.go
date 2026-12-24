@@ -3,7 +3,9 @@
 package httpserver
 
 // Every example document the DP-1 spec publishes (testdata/dp1-spec, see its README) goes through the
-// public write routes: the valid ones must be accepted and served unchanged, the rejected ones refused.
+// public write routes: the valid ones inside this feed's published scope (api/openapi.yaml, DP-1 scope)
+// must be accepted and served unchanged, the rejected ones refused. A valid example outside the scope must be
+// refused with the reason the scope names.
 //
 // The examples carry placeholder signatures and reuse ids, so each is given this feed's required identity
 // (id, slug, created), an owner key the test holds, and a real signature. Nothing else is touched: every
@@ -107,6 +109,19 @@ func wrapItem(t *testing.T, item specDoc) specDoc {
 	}
 }
 
+// outsideScope names the published rule that refuses a valid example playlist, or "" when it is in scope.
+func outsideScope(t *testing.T, doc specDoc) string {
+	t.Helper()
+	var items []specDoc
+	require.NoError(t, json.Unmarshal(doc["items"], &items))
+	for _, it := range items {
+		if _, ok := it["id"]; !ok {
+			return "item_id_required"
+		}
+	}
+	return ""
+}
+
 // send returns the status and body of one request.
 func send(t *testing.T, srv *Server, method, path string, body []byte) (int, []byte) {
 	t.Helper()
@@ -115,6 +130,21 @@ func send(t *testing.T, srv *Server, method, path string, body []byte) (int, []b
 	rec := httptest.NewRecorder()
 	srv.srv.Handler.ServeHTTP(rec, req)
 	return rec.Code, rec.Body.Bytes()
+}
+
+// assertSameMembers fails unless served holds every member of submitted unchanged; only "signatures",
+// which gains the feed's entry, may differ.
+func assertSameMembers(t *testing.T, label string, submitted, served []byte) {
+	t.Helper()
+	decode := func(raw []byte) map[string]any {
+		var out map[string]any
+		dec := json.NewDecoder(strings.NewReader(string(raw)))
+		dec.UseNumber()
+		require.NoError(t, dec.Decode(&out), label)
+		delete(out, "signatures")
+		return out
+	}
+	assert.Equal(t, decode(submitted), decode(served), "%s: document members changed", label)
 }
 
 // publishAndReadBack posts a signed document and checks both responses hold what was signed.
@@ -140,6 +170,12 @@ func TestIntegration_SpecExamples(t *testing.T) {
 	for name, doc := range playlists {
 		t.Run("playlist/"+name, func(t *testing.T) {
 			id, signed := signer.playlist(t, name, doc)
+			if reason := outsideScope(t, doc); reason != "" {
+				status, body := send(t, srv, http.MethodPost, "/api/v1/playlists", signed)
+				assert.Equal(t, http.StatusBadRequest, status, string(body))
+				assert.Contains(t, string(body), `"reason":"`+reason+`"`)
+				return
+			}
 			publishAndReadBack(t, srv, "/api/v1/playlists", id, signed)
 			published = append(published, id)
 		})
@@ -151,7 +187,12 @@ func TestIntegration_SpecExamples(t *testing.T) {
 			_, signed := signer.playlist(t, name, wrapItem(t, item))
 			status, body := send(t, srv, http.MethodPost, "/api/v1/playlists", signed)
 			assert.Equal(t, http.StatusBadRequest, status, string(body))
-			assert.Contains(t, string(body), `"reason":"schema_invalid"`)
+			// The request decoder refuses a malformed seriesId before the schema is consulted.
+			want := "schema_invalid"
+			if strings.HasPrefix(name, "provenance-series-id-") {
+				want = "invalid_body"
+			}
+			assert.Contains(t, string(body), `"reason":"`+want+`"`)
 		})
 	}
 

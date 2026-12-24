@@ -139,11 +139,11 @@ func TestRegisterRoutes_playlistMutationsCarryDeadline(t *testing.T) {
 		{
 			name:   "PUT /playlists/{id}",
 			method: http.MethodPut,
-			body: bytes.NewReader(putEnvelope(map[string]any{
-				"dpVersion":  "1.1.0",
-				"title":      "Replaced",
-				"items":      []playlist.PlaylistItem{{ID: "item1"}},
-				"signatures": []playlist.Signature{{Alg: "ed25519", Kid: "did:key:test", Sig: "sig"}},
+			body: bytes.NewReader(putEnvelope(models.PlaylistReplaceRequest{
+				DPVersion:  "1.1.0",
+				Title:      "Replaced",
+				Items:      []playlist.PlaylistItem{{ID: "item1"}},
+				Signatures: []playlist.Signature{{Alg: "ed25519", Kid: "did:key:test", Sig: "sig"}},
 			}, models.IntentTargetPlaylist, id, "slug")),
 			wantStatus: http.StatusOK,
 			expect: func(m *mocks.MockExecutor, saw chan<- bool) {

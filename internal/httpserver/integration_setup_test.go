@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
-
 	"github.com/display-protocol/dp1-go/extension/channels"
 	"github.com/display-protocol/dp1-go/extension/identity"
 	"github.com/display-protocol/dp1-go/playlist"
@@ -318,21 +316,4 @@ func signedReplaceEnvelope(t *testing.T, priv ed25519.PrivateKey, targetType, id
 	}
 	intent["signatures"] = []playlist.Signature{sig}
 	return map[string]any{"document": doc, "authorization": intent}
-}
-
-// assertSameMembers fails unless served holds every member of submitted unchanged; only "signatures",
-// which gains the feed's entry, may differ.
-func assertSameMembers(t *testing.T, label string, submitted, served []byte) {
-	t.Helper()
-	var want, got map[string]any
-	for raw, dst := range map[*[]byte]*map[string]any{&submitted: &want, &served: &got} {
-		dec := json.NewDecoder(bytes.NewReader(*raw))
-		dec.UseNumber()
-		if err := dec.Decode(dst); err != nil {
-			t.Fatalf("%s: decode: %v", label, err)
-		}
-	}
-	delete(want, "signatures")
-	delete(got, "signatures")
-	assert.Equal(t, want, got, "%s: document members changed", label)
 }

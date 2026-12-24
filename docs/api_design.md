@@ -49,7 +49,7 @@ would let a lookup resolve a value a filter could not, or vice versa.
 
 - Requests and responses use **`application/json`** unless otherwise noted.
 - Response field naming follows the **Go/json tags** used in handlers and DP-1-aligned bodies (e.g. list envelope uses **`items`**, **`hasMore`**, optional **`cursor`**). Follow existing OpenAPI schemas and `internal/httpserver` DTOs when adding fields.
-- **Document bodies are judged by the DP-1 schemas, not by a feed model.** The feed reads from a document only what it needs (identity, signatures, owners, channel `playlists[]`), by exact member name; dp1-go validates the shape, and DP-1 schemas are open, so a member they do not name is accepted, stored and served. Only the feed's own envelopes are decoded strictly. See **Document bodies** below.
+- **Document bodies are decoded strictly** (`EnableDecoderDisallowUnknownFields`, recursively), so the member set the feed accepts is exactly what the request schemas declare — a member the schema omits is a **`400`**, not a silently dropped field, because dropping it would change the bytes the client signed. The accepted set therefore tracks the `dp1-go` version in `go.mod`, and the two move together: a dependency bump that widens a document struct is also a change to `api/openapi.yaml`. With the members below — which arrived with dp1#55, in dp1-go v0.7.0 and v0.7.2, and were not widened again through v0.10.0 — that set includes a playlist's **`openAt`** and **`links`**, a note's **`title`** and **`author`** on the playlist and on its items, the full identity-extension **`Entity`** — `id`, `role`, `location`, `addresses`, `avatar`, `biographies`, `links` — on `curators[]`, `publisher` and a note's `author`, and, since v0.7.3 (dp1-go#17, playlists extension §3.8, dp1#63), a playlist's **`satellites[]`**. dp1-go is currently pinned (`go.mod` `replace`, until it is tagged) to display-protocol/dp1-go#23, which adds **`ref`** to the `Entity` — an absolute URI of the entity's signed Profile, which requires `key` — so `curators[].ref`, `publisher.ref` and a note author's `ref` are now accepted members.
 
 ---
 
@@ -95,7 +95,7 @@ When notification clients are configured (see `DEVELOPMENT.md`), the feed delive
 - **`note`** — optional text note with display duration at both **playlist level** and **playlist item level**. When present, contains `text` (required) and optional `duration` (seconds, defaults to 20), `title` (a heading above the text) and `author` (an identity `Entity`; absent means the curators wrote it). Part of the DP-1 playlists extension (`extension/playlists`).
 - **`displayAt`** — optional ISO 8601 datetime on a playlist item (same level as `source`, not inside `display`). Under playlist extension validation, accepted wire forms per §3.5.2 are local datetime with seconds and no timezone (`2026-07-21T00:00:00`, display-locale local), or absolute RFC 3339 date-time with `Z`/colon offset. Date-only (`YYYY-MM-DD`) and compact offset without colon are **not** accepted by that extension validator. This feed stores and returns the item metadata; it does not compute playback eligibility.
 - **`inlineManifest`** — optional complete Ref Manifest carried on a playlist item (same level as `source`) instead of behind `ref`, per §3.6. Under playlist extension validation it is checked against the unmodified ref-manifest schema, so a malformed manifest fails the whole write with **`400`**. With extensions **off**, the core schema does not describe the field and core DP-1 tolerates unknown ones, so the manifest is stored and returned **unchecked** (same posture as `displayAt`). The manifest is **not** returned byte-identical to the one submitted — signing and JSONB storage re-encode it — so do not hash, diff, or cache the returned blob. The feed does not fetch `ref`, merge the two, or apply the §3.6 precedence (a fetched `ref` manifest wins, the inline copy is the offline fallback) — that resolution belongs to players. The manifest is part of the signed payload, with no `refHash` counterpart of its own.
-- **`contentRating` / `contentReasons`** — optional Content Rating Extension v0.1.0 members on a playlist item (same level as `source`). Open vocabulary: `general` and `mature` are defined, an unrecognised value reads as unrated. Stored and returned as sent. Every playlist write (and every playlist fetched by URL during ingest) is validated against the content-rating overlay whether or not `extensions.enabled` is set, so a wrong-typed `contentRating` or an empty `contentReasons` entry is a **`400`**. The feed still does not check the label against the defined vocabulary (an unrecognised label is valid and reads as unrated) and applies no content policy — players do, on the signed document.
+- **`contentRating` / `contentReasons`** — optional Content Rating Extension v0.1.0 members on a playlist item (same level as `source`). Open vocabulary: `general` and `mature` are defined, an unrecognised value reads as unrated. Declared by the request models since the dp1-go v0.6.2 bump; before it the strict decoder answered them with **`400`** naming the member, so a publisher that signs them (dp1-publisher#26) could not publish a labelled item at all. Stored and returned as sent. Every playlist write (and every playlist fetched by URL during ingest) is validated against the content-rating overlay whether or not `extensions.enabled` is set, so a wrong-typed `contentRating` or an empty `contentReasons` entry is a **`400`**. The feed still does not check the label against the defined vocabulary (an unrecognised label is valid and reads as unrated) and applies no content policy — players do, on the signed document.
   - **Two size limits apply.** Inbound bodies are capped by `server.max_request_bytes` (default 5 MiB, **`413`** beyond it), and a playlist fetched *by URL* during channel ingest is capped by `playlist.fetch_max_body_bytes` (default 4 MiB). A playlist carrying large inline manifests can therefore be publishable directly yet un-ingestable by another deployment. `playlist_item_index` also holds a second full copy of each manifest, which `GET /api/v1/playlist-items` returns up to 100 rows at a time. Size inline manifests with all three in mind.
 
 ---
@@ -164,8 +164,8 @@ Three postures, by verb:
    as defined above (**`400` `signature_verification_failed`** otherwise; when an owner key did sign but
    under another role, the message names the role required). `curators` (playlists) and `publisher`
    (channels) are optional, as in the extensions. These are all part of the signed document and are stored
-   **verbatim** — the feed does not derive a slug or mint item ids after signing, so the document must
-   carry both (a missing slug → **`400` `bad_request`**). Item ids are optional. The owner set at
+   **verbatim** — the feed does not derive a slug or mint item ids after signing, so every playlist item
+   must already carry a UUID `id` (missing slug or item id → **`400` `bad_request`**). The owner set at
    creation is the resource's **owners**.
 
 2. **PUT (replace) — owner-bound, signed owners permanent, replay-bound.** The body is a route-specific replace envelope
@@ -295,21 +295,29 @@ digest is unchanged. It does mean a `GET` is *not* guaranteed byte-identical to 
 compare or re-verify via JCS canonicalisation (or the signing digest), never by hashing the raw response
 body or diffing it against your request.
 
-**Document bodies.** A playlist or channel body is the client's signed document. The feed adds no member
-rule of its own: dp1-go judges it against the DP-1 schemas (core, plus extensions when enabled), and those
-leave `additionalProperties` open, so a member they do not name is part of the signed payload and is stored
-and served like any other. `internal/models` holds only what the feed reads, and `utils.UnmarshalExact`
-binds those members by exact name, so a case variant such as `Signatures` is ordinary content and never
-read as `signatures`. `api/openapi.yaml` summarizes the members; the DP-1 schemas are the source of truth.
+**Request bodies are decoded strictly.** An unknown or misspelled JSON member, or a body holding more
+than one JSON value, is a **`400`** naming the field — never silently dropped, because a dropped member
+changes the bytes the client signed. Every request schema in OpenAPI therefore declares
+`additionalProperties: false`, so a generated client cannot construct a body the server will reject.
 
-What the feed requires beyond DP-1 is listed in the OpenAPI scope table. A playlist item's `id` is not on
-it: it is optional in DP-1 and may repeat within a playlist. The item index is keyed by
-`(playlist_id, position)`; `GET /api/v1/playlist-items/{id}` finds only items that have an id.
+**Strict decoding is recursive, and that is deliberate.** An unknown or misspelled JSON member is a
+**`400`** naming the field — at the top level *and* inside nested DP-1 objects such as `defaults`,
+`dynamicQuery`, `display`, and each playlist item. The reason is signatures: a member the feed silently
+dropped would change the bytes the client signed, so a document that looked accepted would fail
+verification later, far from the cause (this is the ff-cli#107 failure, pinned by
+`TestIntegration_SignedPlaylist_UnknownFieldRejected`). Rejecting up front, naming the member, is the
+whole point.
 
-**The feed's own envelopes** (the mutation intent, the `{document, authorization}` wrapper) are decoded
-strictly: an unknown or misspelled member is a **`400`** naming it, since these are this API's shapes and a
-silently dropped member would change what was authorized. A body holding more than one JSON value is a
-**`400`** everywhere.
+This makes the request models in `internal/models` the effective schema for signed submissions, which
+carries an obligation: they must describe every member the dp1-go document structs do, or a dp1-go upgrade
+that adds a member becomes a `400` for every client sending it. `internal/models/coverage_test.go` fails
+the build the moment that stops being true.
+
+Because the feed is deliberately stricter here than DP-1 itself (whose core schema leaves
+`additionalProperties` open), `api/openapi.yaml` does not restate dp1-go's nested member sets — it would
+drift from a schema this service does not own. Those sub-objects are published as `type: object` with the
+constraint stated in prose: **the member set is dp1-go's, and members outside it are rejected**. Treat the
+DP-1 schemas as the source of truth for what may appear inside them.
 
 **Integer spellings and `seriesId`.** A thumbnail's `w` / `h` is accepted in any spelling
 the schema's `integer` accepts (`100`, `100.0`, `1e2`); a fraction is still a **`400`**. Documents are
@@ -325,11 +333,16 @@ the playlist document.
 deliveries of the work `source` presents (Playlist Extension §3.9). Both are accepted and returned on
 every read. The feed does not index or interpret either.
 
-**`chainId` (DP-1 v1.2.0).** `provenance.contract.chainId` and
+**`chainId` (dp1-go v0.10.0, DP-1 v1.2.0).** `provenance.contract.chainId` and
 `provenance.dependencies[].chainId` name the network a contract is on, as a CAIP-2 chain id
-(`eip155:42161`, `tezos:NetXdQprcVkpaWU`). The DP-1 schema refuses a `chainId` that is not CAIP-2, one with
+(`eip155:42161`, `tezos:NetXdQprcVkpaWU`). Before dp1-go v0.10.0 neither struct had the member, so a
+signed document carrying it was a **`400`** `json: unknown field "chainId"` and the item endpoints
+dropped it; both now accept and serve it. The DP-1 schema refuses a `chainId` that is not CAIP-2, one with
 no `chain` beside it, one whose namespace disagrees with `chain` (`eip155` with `evm`, `tezos` with
-`tezos`), and any `chainId` under `bitmark`; those are a **`400`**. The feed does not enforce the v1.2.0
+`tezos`), and any `chainId` under `bitmark`; those are a **`400`**. Case variants (`ChainID`) stay
+unknown members and a **`400`**: dp1-go v0.10.0 gives the provenance structs their own `UnmarshalJSON`,
+which escapes the decoder's `DisallowUnknownFields`, so inside provenance the guarantee rests on
+`checkExactMembers` (pinned by `TestDecodeDocument_chainID`). The feed does not enforce the v1.2.0
 producer rule (a `dpVersion` ≥ 1.2.0 document must give every `evm` contract a `chainId`): it never
 edits a signed document, the schema does not check the rule, and a legacy-style 1.2.0 document still
 plays. It adds no network to a document that omits one.
@@ -577,7 +590,7 @@ Why each line:
   slug is taken but never reveals the document or its id; it is an accepted limit. Owners address their
   own unlisted playlists by UUID, as the Feral File app already does.
 - **Item lookup.** The item index is keyed by playlist and position, so one item id can sit in several
-  playlists: a work copied from a public playlist into a private one keeps its id. The lookup is a
+  playlists, and several times in one (the first position answers): a work copied from a public playlist into a private one keeps its id. The lookup is a
   reverse index across playlists, and it would otherwise answer with whichever copy the database returned
   first, possibly the unlisted one, whose title or note the owner never put in a directory.
 

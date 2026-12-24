@@ -13,8 +13,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
-
-	"github.com/display-protocol/dp1-feed-v2/internal/utils"
 )
 
 // RequestDeadline makes the handler budget visible to persistence and outbound
@@ -127,16 +125,11 @@ func bodyCarriesSignatures(body []byte) (carries bool, err error) {
 		return false, nil
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
-	var value json.RawMessage
-	if err := dec.Decode(&value); err != nil {
+	if err := dec.Decode(&envelope); err != nil {
 		return false, err
 	}
 	if dec.More() {
 		return false, errTrailingBody
-	}
-	// By exact name: a "Signatures" member of a document is content, not its signature list.
-	if err := utils.UnmarshalExact(value, &envelope); err != nil {
-		return false, err
 	}
 	if len(envelope.Signatures) > 0 {
 		return true, nil
@@ -152,7 +145,7 @@ func hasSignatures(raw json.RawMessage) bool {
 	var doc struct {
 		Signatures []json.RawMessage `json:"signatures"`
 	}
-	if err := utils.UnmarshalExact(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc); err != nil {
 		return false
 	}
 	return len(doc.Signatures) > 0

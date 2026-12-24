@@ -7,15 +7,19 @@ import (
 	"github.com/display-protocol/dp1-go/playlist"
 )
 
-// ChannelCreateRequest is what the feed reads from the body of POST /api/v1/channels (extensions): see
-// PlaylistCreateRequest for why it is not a model of a channel.
+// ChannelCreateRequest is the JSON body for POST /api/v1/channels (extensions).
 // Playlists is an ordered list of playlist URIs, resolved to stored playlist rows by the executor.
 // Publisher is optional (channels extension); when present it is the single owner, otherwise the
 // publisher-role signers own the channel. Curators are attribution only.
 type ChannelCreateRequest struct {
-	Slug      string           `json:"slug,omitempty"`
-	Playlists []string         `json:"playlists"`
-	Publisher *identity.Entity `json:"publisher,omitempty"`
+	Title      string            `json:"title" binding:"required"`
+	Slug       string            `json:"slug,omitempty"`
+	Version    string            `json:"version,omitempty"`
+	Playlists  []string          `json:"playlists" binding:"required"`
+	Curators   []identity.Entity `json:"curators,omitempty"`
+	Publisher  *identity.Entity  `json:"publisher,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	CoverImage string            `json:"coverImage,omitempty"`
 
 	// Identity and authorization: the client supplies id, created and the signatures over the document,
 	// at least one of which must be a publisher-role signature from an owner. All three are part of the
@@ -23,6 +27,9 @@ type ChannelCreateRequest struct {
 	ID         *string              `json:"id,omitempty"`
 	Created    *string              `json:"created,omitempty"`
 	Signatures []playlist.Signature `json:"signatures,omitempty"`
+
+	// Signature is the deprecated v1.0.x single signature; see PlaylistCreateRequest.Signature.
+	Signature string `json:"signature,omitempty"`
 
 	// Raw is the request body exactly as received; see PlaylistCreateRequest.Raw.
 	Raw json.RawMessage `json:"-"`

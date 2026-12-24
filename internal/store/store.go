@@ -163,7 +163,7 @@ type ProfileRecord struct {
 
 // PlaylistItemRecord is a denormalized playlist item from playlist_item_index.
 type PlaylistItemRecord struct {
-	ItemID     uuid.NullUUID // invalid when the item carries no id (optional in DP-1)
+	ItemID     uuid.UUID
 	PlaylistID uuid.UUID
 	Position   int
 	// Item is the items[] element exactly as the index holds it (jsonb). It is never decoded into

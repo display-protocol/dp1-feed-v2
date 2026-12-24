@@ -50,6 +50,7 @@ const (
 	ReasonInvalidID         Reason = "invalid_id"
 	ReasonInvalidTimestamp  Reason = "invalid_timestamp"
 	ReasonSlugRequired      Reason = "slug_required"
+	ReasonItemIDRequired    Reason = "item_id_required"
 	ReasonUnstorableText    Reason = "unstorable_text"
 	ReasonIdentityMismatch  Reason = "identity_mismatch"
 	ReasonTooManyReferences Reason = "too_many_references"
@@ -132,6 +133,7 @@ var sentinelReasons = []struct {
 	{executor.ErrInvalidID, ReasonInvalidID},
 	{executor.ErrInvalidTimestamp, ReasonInvalidTimestamp},
 	{executor.ErrSlugRequired, ReasonSlugRequired},
+	{executor.ErrItemIDRequired, ReasonItemIDRequired},
 	{executor.ErrUnstorableText, ReasonUnstorableText},
 	{executor.ErrSignedDocumentMismatch, ReasonIdentityMismatch},
 	{executor.ErrTooManyReferences, ReasonTooManyReferences},
@@ -170,7 +172,7 @@ func reasonFor(err error) Reason {
 	return ReasonInternal
 }
 
-// unknownMemberError is an envelope member the feed does not model. The text mirrors encoding/json's.
+// unknownMemberError is a request member the feed does not model. The text mirrors encoding/json's.
 type unknownMemberError struct{ name string }
 
 func (e unknownMemberError) Error() string { return `json: unknown field "` + e.name + `"` }

@@ -160,8 +160,9 @@ func TestReasons_requestShape(t *testing.T) {
 		{"no body", http.MethodPost, "/api/v1/playlists", "", ReasonSignaturesMissing},
 		{"syntax", http.MethodPost, "/api/v1/playlists", "{", ReasonInvalidJSON},
 		{"array body", http.MethodPost, "/api/v1/playlists", "[]", ReasonInvalidMemberType},
-		{"unknown envelope member", http.MethodPut, "/api/v1/playlists/x", `{"nope":1,"document":{"signatures":[{}]},"authorization":{"signatures":[{}]}}`, ReasonUnknownMember},
-		{"wrong type", http.MethodPost, "/api/v1/playlists", `{"slug":1,"signatures":[{}]}`, ReasonInvalidMemberType},
+		{"unknown member", http.MethodPost, "/api/v1/playlists", `{"nope":1,"signatures":[{}]}`, ReasonUnknownMember},
+		{"missing member", http.MethodPost, "/api/v1/playlists", `{"signatures":[{}]}`, ReasonMissingMember},
+		{"wrong type", http.MethodPost, "/api/v1/playlists", `{"title":1,"signatures":[{}]}`, ReasonInvalidMemberType},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

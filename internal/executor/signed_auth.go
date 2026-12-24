@@ -31,6 +31,9 @@ var (
 	// ErrSlugRequired is returned when a create omits slug. The client signs over the document's slug, so
 	// the feed cannot derive or normalize one after signing without invalidating the signature.
 	ErrSlugRequired = errors.New("slug is required")
+	// ErrItemIDRequired is returned when a playlist item lacks a UUID id. The feed used to assign missing
+	// ids, but that would rewrite the document after the client signed it; the client must supply them.
+	ErrItemIDRequired = errors.New("every playlist item requires a UUID id")
 	// ErrSignedDocumentMismatch is returned when a PUT's document id, slug, or created disagree with the
 	// stored resource. Identity is immutable and is validated, never silently replaced: substituting stored
 	// values would change bytes the client signed and orphan the signature.
@@ -112,6 +115,17 @@ func requireSlug(slug string) (string, error) {
 		return "", ErrSlugRequired
 	}
 	return slug, nil
+}
+
+// requireItemIDs rejects any playlist item without a parseable UUID id, so the feed never has to mint one
+// after signing (which would orphan the client's signature).
+func requireItemIDs(items []playlist.PlaylistItem) error {
+	for i := range items {
+		if _, err := uuid.Parse(strings.TrimSpace(items[i].ID)); err != nil {
+			return fmt.Errorf("%w: items[%d]", ErrItemIDRequired, i)
+		}
+	}
+	return nil
 }
 
 // requireSignatures rejects a mutating request that carries no signatures.
@@ -280,6 +294,7 @@ func IsBlockedFetchDestinationError(err error) bool {
 func IsInvalidSubmissionError(err error) bool {
 	return err != nil && (errors.Is(err, ErrAmbiguousOwner) ||
 		errors.Is(err, ErrSlugRequired) ||
+		errors.Is(err, ErrItemIDRequired) ||
 		errors.Is(err, ErrUnstorableText) ||
 		errors.Is(err, ErrTooManyReferences) ||
 		errors.Is(err, ErrResolvedTooLarge) ||

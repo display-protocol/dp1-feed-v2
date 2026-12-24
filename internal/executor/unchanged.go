@@ -77,24 +77,14 @@ func (e *impl) sameDocumentIdentity(stored, cosigned []byte) bool {
 // The only failure is a document whose `signatures` is not an array (or that is not a JSON object at
 // all); the caller treats it as "not the same".
 func signatureIdentity(raw []byte) ([]string, error) {
-	// Members are picked by exact name: a "Signatures" member is content, not a signature carrier.
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &members); err != nil {
-		return nil, fmt.Errorf("decode signature carriers: %w", err)
-	}
 	var doc struct {
-		Signature  any
-		Signatures []any
+		Signature  any   `json:"signature"`
+		Signatures []any `json:"signatures"`
 	}
-	for name, dst := range map[string]any{"signature": &doc.Signature, "signatures": &doc.Signatures} {
-		if len(members[name]) == 0 {
-			continue
-		}
-		dec := json.NewDecoder(bytes.NewReader(members[name]))
-		dec.UseNumber()
-		if err := dec.Decode(dst); err != nil {
-			return nil, fmt.Errorf("decode signature carriers: %w", err)
-		}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("decode signature carriers: %w", err)
 	}
 	entries := make([]string, 0, len(doc.Signatures))
 	for _, entry := range doc.Signatures {

@@ -57,10 +57,9 @@ info:
     form of the whole document, so the feed verifies over the bytes you sent and appends its `feed`
     entry to `signatures` — it never derives a slug, mints item ids, re-formats `created`, injects
     defaults, drops or adds a field, or strips a legacy `signature`. Consequently every field the
-    document needs must be present and signed by you. A document's shape is judged by the DP-1 schemas
-    alone, and they are open: a member they do not name is accepted, stored and served. Only the feed's
-    own envelopes (the mutation intent and the replace wrapper) are decoded **strictly**: an unknown or
-    misspelled member there is a `400` naming it. A body holding more than one JSON value is a `400`.
+    document needs must be present and signed by you, and request bodies are decoded **strictly**: an
+    unknown or misspelled member, or a body holding more than one JSON value, is a `400` naming the
+    field rather than being silently dropped.
 
     What is preserved is the content, not the byte sequence: appending the feed signature re-encodes the
     document and the `jsonb` column re-orders keys and normalises numeric text. Both are JCS-neutral, so
@@ -82,8 +81,9 @@ info:
     | --- | --- | --- |
     | Signature algorithms | `ed25519` (`did:key`) and `eip191` (`did:pkh:eip155`). Not `ecdsa-secp256k1` or `ecdsa-p256`. **Every** entry in `signatures` must verify. Applies to documents, mutation intents and Profiles. | `unsupported_signature_algorithm`, `signature_invalid` |
     | Legacy v1.0 `signature` | Kept if present, but it authorizes nothing: `signatures` is required. | `signatures_missing` |
-    | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required. A playlist item's `id` is optional, as in DP-1. | `invalid_id`, `slug_required`, `invalid_timestamp`, `signatures_missing` |
-    | Text | No U+0000 in any string or member name, and the body is UTF-8. (An unpaired surrogate escape cannot be signed under JCS, so it is refused as `signature_invalid`.) | `unstorable_text` |
+    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. Profiles are not decoded this way. | `unknown_member` |
+    | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required; every playlist item needs a UUID `id`, which may repeat within a playlist. | `invalid_id`, `slug_required`, `invalid_timestamp`, `item_id_required`, `missing_member` |
+    | Text | No U+0000 in any string or member name of a playlist or channel, and the body is UTF-8. (An unpaired surrogate escape cannot be signed under JCS, so it is refused as `signature_invalid`.) | `unstorable_text` |
     | Uniqueness | One `id` and one `slug` per resource type on this feed; a deleted `id` can never be used again. | `id_taken`, `slug_taken`, `id_deleted` |
     | Owners | An owner-role signature (`curator` for playlists, `publisher` for channels); a document that declares no owners carries exactly one. | `owner_signature_missing`, `ambiguous_owner` |
     | Channel references | Every `playlists[]` entry must resolve when the channel is written: at most 1000 entries of 2048 bytes each, public network destinations only, 64 MiB resolved in total, 4 MiB per fetched playlist (all deployment defaults). | `no_references`, `too_many_references`, `reference_uri_too_long`, `reference_blocked`, `reference_not_found`, `reference_fetch_failed`, `reference_invalid`, `references_too_large` |
@@ -651,8 +651,7 @@ paths:
 
         An item id can appear in several playlists. The lookup answers only from playlists a directory may
         list, so an item held only by unlisted playlists is 404; among listed copies, the one in the oldest
-        playlist (by created_at) answers. A playlist may repeat an id, and then its first position answers;
-        an item without an id is in the list but cannot be looked up here.
+        playlist (by created_at) answers, at its first position there.
 
         Strong ETag and optional `If-None-Match` (304) apply; the playlist-items list GET does not emit ETag in API v1.
       parameters:
@@ -1022,6 +1021,7 @@ components:
 
     PlaylistInput:
       type: object
+      additionalProperties: false
       description: >-
         Create (POST) / replace (PUT) body for a playlist. Authorization is signature-only: `id`,
         `created`, `slug`, and a `curator`-role owner signature in `signatures` are required, and the feed
@@ -1097,14 +1097,15 @@ components:
           description: >-
             DP-1 playlist defaults. The member set is governed by dp1-go's published schema and is
             deliberately not restated here, so this document cannot drift from a schema it does not own.
-            A member the schema does not name is kept as sent.
+            It is still decoded strictly: a member outside that schema is rejected with `400` naming it,
+            because a silently dropped member would change the bytes the client signed.
         note:
           $ref: '#/components/schemas/Note'
         dynamicQuery:
           type: object
           description: >-
             DP-1 playlists-extension dynamic query. Member set governed by dp1-go's schema (see
-            `defaults`).
+            `defaults`); decoded strictly, so unknown members are rejected with `400`.
         links:
           type: array
           description: >-
@@ -1126,7 +1127,8 @@ components:
           type: string
           deprecated: true
           description: >-
-            Deprecated v1.0.x single signature. It authorizes nothing here; it is preserved verbatim and never stripped (DP-1 §7.1.3 has players prefer
+            Deprecated v1.0.x single signature. Accepted so a document carrying one is not rejected by
+            strict decoding; it is preserved verbatim and never stripped (DP-1 §7.1.3 has players prefer
             `signatures` when both are present).
         signatures:
           type: array
@@ -1140,13 +1142,15 @@ components:
 
     PlaylistItemInput:
       type: object
+      additionalProperties: false
       required:
+        - id
         - source
       properties:
         id:
           type: string
           format: uuid
-          description: Optional client-assigned UUID, part of the signed document (the feed never mints it). Only an item with an id can be looked up by id.
+          description: Client-assigned UUID; required because the item is part of the signed document (the feed never mints it).
         source:
           type: string
           format: uri
@@ -1235,6 +1239,9 @@ components:
             (and every playlist fetched by URL during ingest) is checked against the content-rating
             overlay regardless of `extensions.enabled`, so a wrong-typed value is `400`; the label
             is not checked against the vocabulary and no content policy is applied (players do).
+            Declared by the request
+            models since the dp1-go v0.6.2 bump — before it the strict decoder refused the member
+            with `400`, so a publisher that signed it could not publish a labelled item.
         contentReasons:
           type: array
           items:
@@ -1274,6 +1281,7 @@ components:
     PlaylistItem:
       type: object
       required:
+        - id
         - source
       properties:
         id:
@@ -1324,6 +1332,7 @@ components:
 
     ChannelInput:
       type: object
+      additionalProperties: false
       description: >-
         Create (POST) / replace (PUT) body for a channel (requires extensions). Signature-only: `id`,
         `created`, `slug`, and a `publisher`-role owner signature in `signatures` are required and stored
@@ -1391,7 +1400,8 @@ components:
           type: string
           deprecated: true
           description: >-
-            Deprecated v1.0.x single signature. It authorizes nothing here; it is preserved verbatim and never stripped (DP-1 §7.1.3 has players prefer
+            Deprecated v1.0.x single signature. Accepted so a document carrying one is not rejected by
+            strict decoding; it is preserved verbatim and never stripped (DP-1 §7.1.3 has players prefer
             `signatures` when both are present).
         signatures:
           type: array
@@ -1443,8 +1453,8 @@ components:
         | `body_unreadable` | 401 `unauthorized`, 400 `bad_request` | The request body could not be read. |
         | `invalid_json` | 400 `bad_request` | Not exactly one well-formed JSON value. |
         | `invalid_body` | 400 `bad_request` | Body could not be decoded for a cause not listed here. |
-        | `unknown_member` | 400 `bad_request` | An intent or replace-wrapper member the feed does not define, or one spelled differently. |
-        | `missing_member` | 400 `bad_request` | A replace wrapper without `document` or `authorization`. A document member DP-1 requires is `schema_invalid`. |
+        | `unknown_member` | 400 `bad_request` | A member the feed does not model, or one spelled differently. |
+        | `missing_member` | 400 `bad_request` | A required member is absent. |
         | `invalid_member_type` | 400 `bad_request` | A member (or the body) has the wrong JSON type. |
         | `invalid_limit` | 400 `bad_request` | `limit` is not an integer. |
         | `invalid_sort` | 400 `bad_request` | `sort` is not `asc` or `desc`. |
@@ -1455,7 +1465,8 @@ components:
         | `invalid_id` | 400 `invalid_id` or `bad_request` | A resource, item or Profile id that is not a UUID. |
         | `invalid_timestamp` | 400 `invalid_timestamp` | `created` / `updated` missing, unparseable or in the future. |
         | `slug_required` | 400 `bad_request` | No `slug`. |
-        | `unstorable_text` | 400 `bad_request` | The document holds U+0000 or bytes that are not UTF-8. |
+        | `item_id_required` | 400 `bad_request` | A playlist item without a UUID `id`. |
+        | `unstorable_text` | 400 `bad_request` | A playlist or channel holds U+0000 or bytes that are not UTF-8. |
         | `identity_mismatch` | 400 `bad_request` | PUT changes `id`, `slug` or `created`. |
         | `no_references` | 400 `bad_request` | Channel lists no playlists. |
         | `too_many_references` | 400 `bad_request` | Over the reference cap. |
@@ -1508,6 +1519,7 @@ components:
         - invalid_id
         - invalid_timestamp
         - slug_required
+        - item_id_required
         - unstorable_text
         - identity_mismatch
         - too_many_references
@@ -1561,6 +1573,7 @@ components:
 
     Signature:
       type: object
+      additionalProperties: false
       description: DP-1 v1.1+ multisig signature (see DP-1 spec §7.1.1)
       required:
         - alg
@@ -1834,6 +1847,7 @@ components:
 
     Note:
       type: object
+      additionalProperties: false
       description: >-
         Text note with optional display duration, heading and author (playlists extension §3.3). The
         same shape serves the playlist's `note` and an item's. `title`'s 1–200 character bound is
@@ -1863,6 +1877,7 @@ components:
 
     Entity:
       type: object
+      additionalProperties: false
       description: >-
         A curator, publisher, or credited identity (DP-1 identity extension). The member set is the one
         dp1-go publishes; an entity used purely as a credit — a `Link.authors[]` entry or a note's
@@ -1976,6 +1991,7 @@ components:
 
     Thumbnail:
       type: object
+      additionalProperties: false
       required:
         - uri
       properties:
@@ -1991,6 +2007,7 @@ components:
 
     Biography:
       type: object
+      additionalProperties: false
       required:
         - text
       properties:
@@ -2005,6 +2022,7 @@ components:
 
     Link:
       type: object
+      additionalProperties: false
       description: >-
         A reference to editorial content — an article, an event, a news item. The content itself stays at
         the URL; the feed stores and returns the reference verbatim.
@@ -2044,6 +2062,7 @@ components:
 
     Satellite:
       type: object
+      additionalProperties: false
       description: >-
         One entry in a playlist's `satellites[]` (playlists extension §3.8, dp1#63): a smaller playlist
         published around the parent, to render as a labeled section of the parent's page. The satellite's

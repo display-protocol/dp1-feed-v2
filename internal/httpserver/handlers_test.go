@@ -364,10 +364,10 @@ func TestListPlaylists(t *testing.T) {
 }
 
 func TestCreatePlaylist(t *testing.T) {
-	validBody := map[string]any{
-		"dpVersion": "1.1.0",
-		"title":     "Test Playlist",
-		"items":     []playlist.PlaylistItem{{ID: "item1"}},
+	validBody := models.PlaylistCreateRequest{
+		DPVersion: "1.1.0",
+		Title:     "Test Playlist",
+		Items:     []playlist.PlaylistItem{{ID: "item1"}},
 	}
 
 	tests := []struct {
@@ -863,10 +863,10 @@ func putEnvelope(doc any, targetType, id, slug string) []byte {
 
 func TestReplacePlaylist(t *testing.T) {
 	playlistID := uuid.New().String()
-	validBody := map[string]any{
-		"dpVersion": "1.1.0",
-		"title":     "Updated Playlist",
-		"items":     []playlist.PlaylistItem{{ID: "item1"}},
+	validBody := models.PlaylistReplaceRequest{
+		DPVersion: "1.1.0",
+		Title:     "Updated Playlist",
+		Items:     []playlist.PlaylistItem{{ID: "item1"}},
 	}
 
 	tests := []struct {
@@ -1198,9 +1198,9 @@ func TestListChannels(t *testing.T) {
 }
 
 func TestCreateChannel(t *testing.T) {
-	validBody := map[string]any{
-		"title":     "Test Channel",
-		"playlists": []string{"http://example.com/api/v1/playlists/test"},
+	validBody := models.ChannelCreateRequest{
+		Title:     "Test Channel",
+		Playlists: []string{"http://example.com/api/v1/playlists/test"},
 	}
 
 	tests := []struct {
@@ -1393,10 +1393,10 @@ func TestGetChannel(t *testing.T) {
 
 func TestReplaceChannel(t *testing.T) {
 	channelID := uuid.New().String()
-	validBody := map[string]any{
-		"title":     "Updated Channel",
-		"slug":      "updated-channel",
-		"playlists": []string{"http://example.com/api/v1/playlists/test"},
+	validBody := models.ChannelReplaceRequest{
+		Title:     "Updated Channel",
+		Slug:      "updated-channel",
+		Playlists: []string{"http://example.com/api/v1/playlists/test"},
 	}
 
 	tests := []struct {
