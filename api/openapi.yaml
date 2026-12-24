@@ -81,12 +81,13 @@ info:
     | --- | --- | --- |
     | Signature algorithms | `ed25519` (`did:key`) and `eip191` (`did:pkh:eip155`). Not `ecdsa-secp256k1` or `ecdsa-p256`. **Every** entry in `signatures` must verify. Applies to documents, mutation intents and Profiles. | `unsupported_signature_algorithm`, `signature_invalid` |
     | Legacy v1.0 `signature` | Kept if present, but it authorizes nothing: `signatures` is required. | `signatures_missing` |
-    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. Profiles are not decoded this way. | `unknown_member` |
-    | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required; every playlist item needs a UUID `id`, which may repeat within a playlist. | `invalid_id`, `slug_required`, `invalid_timestamp`, `item_id_required`, `missing_member` |
-    | Text | No U+0000 in any string or member name of a playlist or channel, and the body is UTF-8. (An unpaired surrogate escape cannot be signed under JCS, so it is refused as `signature_invalid`.) | `unstorable_text` |
+    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. This is a rule on request bodies: a playlist fetched through a channel reference is **not** checked for unknown members, which are then stored and served. Profiles are not decoded this way. | `unknown_member` |
+    | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required; every playlist item needs a UUID `id`. | `invalid_id`, `slug_required`, `invalid_timestamp`, `item_id_required`, `missing_member` |
     | Uniqueness | One `id` and one `slug` per resource type on this feed; a deleted `id` can never be used again. | `id_taken`, `slug_taken`, `id_deleted` |
+    | Item ids | An item `id` appears at most once in a playlist. A repeat is not refused by name today: it is a server error on a direct write, and `409` ("a referenced playlist with this id already exists") through a channel reference. | `internal_error`, `id_taken` |
+    | Text | No U+0000 in a string of a playlist or channel, fetched ones included. It is not refused by name today: it is a server error, except in `slug`. A `%00` in a playlist path id or in the `curator` filter is a server error too. Profiles accept U+0000. An unpaired surrogate or a non-UTF-8 byte fails signature verification. | `internal_error`, `schema_invalid`, `signature_invalid` |
     | Owners | An owner-role signature (`curator` for playlists, `publisher` for channels); a document that declares no owners carries exactly one. | `owner_signature_missing`, `ambiguous_owner` |
-    | Channel references | Every `playlists[]` entry must resolve when the channel is written: at most 1000 entries of 2048 bytes each, public network destinations only, 64 MiB resolved in total, 4 MiB per fetched playlist (all deployment defaults). | `no_references`, `too_many_references`, `reference_uri_too_long`, `reference_blocked`, `reference_not_found`, `reference_fetch_failed`, `reference_invalid`, `references_too_large` |
+    | Channel references | Every `playlists[]` entry must resolve when the channel is written; an empty list is `schema_invalid`, an absent one `missing_member`. At most 1000 entries of 2048 bytes each, public network destinations only, 64 MiB resolved in total, 4 MiB per fetched playlist (all deployment defaults); a larger one, or a URL answering `4xx`, is `reference_fetch_failed`. A URL that resolved before is reused while its origin is unreachable or answers `5xx` / `429`. A referenced `id` this feed already holds is linked as stored, whatever the URL serves. A playlist it does not hold meets the create rules of this table with the same reasons, except the member rule; one with no `signatures` is `schema_invalid`, one with only the legacy `signature` is `signature_invalid`, one without `id` is `reference_invalid`. | `schema_invalid`, `missing_member`, `too_many_references`, `reference_uri_too_long`, `reference_blocked`, `reference_not_found`, `reference_fetch_failed`, `reference_invalid`, `references_too_large` |
     | Body size | 5 MiB per request (deployment default). | `payload_too_large` |
     | Extensions | With extensions disabled, channel routes and channel filters are not served. | `extensions_disabled` |
     | Other objects | No playlist-groups. | `route_not_found`, `playlist_group_filter_removed` |
@@ -651,7 +652,7 @@ paths:
 
         An item id can appear in several playlists. The lookup answers only from playlists a directory may
         list, so an item held only by unlisted playlists is 404; among listed copies, the one in the oldest
-        playlist (by created_at) answers, at its first position there.
+        playlist (by created_at) answers.
 
         Strong ETag and optional `If-None-Match` (304) apply; the playlist-items list GET does not emit ETag in API v1.
       parameters:
@@ -1452,7 +1453,7 @@ components:
         | `payload_too_large` | 413 `payload_too_large` | Body over the size cap. |
         | `body_unreadable` | 401 `unauthorized`, 400 `bad_request` | The request body could not be read. |
         | `invalid_json` | 400 `bad_request` | Not exactly one well-formed JSON value. |
-        | `invalid_body` | 400 `bad_request` | Body could not be decoded for a cause not listed here. |
+        | `invalid_body` | 400 `bad_request` | Body could not be decoded for a cause not listed here, such as a non-string `visibility` or a malformed `provenance.contract.seriesId`. |
         | `unknown_member` | 400 `bad_request` | A member the feed does not model, or one spelled differently. |
         | `missing_member` | 400 `bad_request` | A required member is absent. |
         | `invalid_member_type` | 400 `bad_request` | A member (or the body) has the wrong JSON type. |
@@ -1466,16 +1467,15 @@ components:
         | `invalid_timestamp` | 400 `invalid_timestamp` | `created` / `updated` missing, unparseable or in the future. |
         | `slug_required` | 400 `bad_request` | No `slug`. |
         | `item_id_required` | 400 `bad_request` | A playlist item without a UUID `id`. |
-        | `unstorable_text` | 400 `bad_request` | A playlist or channel holds U+0000 or bytes that are not UTF-8. |
         | `identity_mismatch` | 400 `bad_request` | PUT changes `id`, `slug` or `created`. |
-        | `no_references` | 400 `bad_request` | Channel lists no playlists. |
+        | `no_references` | 400 `bad_request` | Channel lists no playlists. Not returned today: an empty list is `schema_invalid`. |
         | `too_many_references` | 400 `bad_request` | Over the reference cap. |
         | `references_too_large` | 400 `bad_request` | Resolved playlists over the byte budget. |
         | `reference_uri_too_long` | 400 `bad_request` | A reference over 2048 bytes. |
         | `reference_blocked` | 400 `bad_request` | A reference URL the feed will not fetch (not a public http(s) destination). |
         | `reference_not_found` | 404 `not_found` | A reference to this feed's own playlist URL that holds nothing. |
         | `reference_fetch_failed` | 500 `internal_error` | A remote reference could not be fetched. |
-        | `reference_invalid` | 500 `internal_error` | An empty or unusable reference, or a fetched playlist whose `id` is not a UUID. |
+        | `reference_invalid` | 500 `internal_error` | A reference to this feed's playlist path with no id in it, or a fetched playlist without an `id`. |
         | `signatures_missing` | 401 `unauthorized`, 400 `signature_invalid` | No `signatures`. |
         | `signature_invalid` | 400 `signature_verification_failed` or `signature_invalid` | A signature does not verify. |
         | `unsupported_signature_algorithm` | 400 `signature_verification_failed` or `signature_invalid` | A signature entry uses an algorithm the feed cannot verify. |
@@ -1499,7 +1499,7 @@ components:
         | `already_exists` | 409 `conflict` | Another uniqueness rule. |
         | `id_deleted` | 409 `conflict` | The `id` was deleted on this feed. |
         | `concurrent_modification` | 409 `conflict` | The resource changed since it was authorized. |
-        | `internal_error` | 500 `internal_error` | Server fault. |
+        | `internal_error` | 500 `internal_error` | Server fault. Today also a repeated item id or U+0000 (see DP-1 scope). |
       enum:
         - route_not_found
         - extensions_disabled
@@ -1520,7 +1520,6 @@ components:
         - invalid_timestamp
         - slug_required
         - item_id_required
-        - unstorable_text
         - identity_mismatch
         - too_many_references
         - references_too_large

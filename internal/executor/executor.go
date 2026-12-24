@@ -356,9 +356,6 @@ func (e *impl) signAndValidatePlaylist(raw []byte) ([]byte, *playlist.Playlist, 
 
 // parseValidatedPlaylist runs dp1-go ParseAndValidate for core or core+extension, returning the typed playlist.
 func (e *impl) parseValidatedPlaylist(raw []byte) (*playlist.Playlist, error) {
-	if err := requireStorableText(raw); err != nil {
-		return nil, err
-	}
 	if e.extensionsEnabled {
 		return e.dp1.ValidatePlaylistWithExtension(raw)
 	}
@@ -648,9 +645,6 @@ func (e *impl) signAndValidateChannel(raw []byte) ([]byte, *channels.Channel, er
 	signed, err := e.dp1.SignChannel(raw, time.Now())
 	if err != nil {
 		return nil, nil, fmt.Errorf("feed sign: %w", err)
-	}
-	if err := requireStorableText(signed); err != nil {
-		return nil, nil, err
 	}
 	ch, err := e.dp1.ValidateChannel(signed)
 	if err != nil {

@@ -51,7 +51,6 @@ const (
 	ReasonInvalidTimestamp  Reason = "invalid_timestamp"
 	ReasonSlugRequired      Reason = "slug_required"
 	ReasonItemIDRequired    Reason = "item_id_required"
-	ReasonUnstorableText    Reason = "unstorable_text"
 	ReasonIdentityMismatch  Reason = "identity_mismatch"
 	ReasonTooManyReferences Reason = "too_many_references"
 	ReasonReferencesTooBig  Reason = "references_too_large"
@@ -134,7 +133,6 @@ var sentinelReasons = []struct {
 	{executor.ErrInvalidTimestamp, ReasonInvalidTimestamp},
 	{executor.ErrSlugRequired, ReasonSlugRequired},
 	{executor.ErrItemIDRequired, ReasonItemIDRequired},
-	{executor.ErrUnstorableText, ReasonUnstorableText},
 	{executor.ErrSignedDocumentMismatch, ReasonIdentityMismatch},
 	{executor.ErrTooManyReferences, ReasonTooManyReferences},
 	{executor.ErrResolvedTooLarge, ReasonReferencesTooBig},

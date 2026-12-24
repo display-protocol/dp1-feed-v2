@@ -295,7 +295,6 @@ func IsInvalidSubmissionError(err error) bool {
 	return err != nil && (errors.Is(err, ErrAmbiguousOwner) ||
 		errors.Is(err, ErrSlugRequired) ||
 		errors.Is(err, ErrItemIDRequired) ||
-		errors.Is(err, ErrUnstorableText) ||
 		errors.Is(err, ErrTooManyReferences) ||
 		errors.Is(err, ErrResolvedTooLarge) ||
 		errors.Is(err, ErrPlaylistURITooLong) ||

@@ -275,6 +275,14 @@ could host a document reusing another owner's playlist id and overwrite it; veri
 would not help, since an attacker self-signs the spoof with their own key.) Cross-feed propagation is the
 webhook path's job, not ingestion's.
 
+That bar does not include the request-body member rule: a fetched playlist is validated against the DP-1
+schemas, which are open, so a member `POST /api/v1/playlists` would refuse as `unknown_member` is stored and
+served when it arrives by reference.
+
+**Inputs that fail as server errors today.** A playlist that repeats an item `id` (`409` when it arrives by
+reference, `500` otherwise), and U+0000 in a playlist or channel string (`500`). Both are listed in the DP-1
+scope table of `api/openapi.yaml`.
+
 **Deleted ids are not reusable.** A successful DELETE records a tombstone, and a later `POST` naming that
 id is refused with **`409` `conflict`**. This is what stops a captured, still-valid document from being
 replayed to resurrect a deleted resource — while leaving `POST` itself open, so cross-feed mirroring of
@@ -589,8 +597,8 @@ Why each line:
   read. An unlisted playlist still holds its slug, so a create that reuses it is `409`. That confirms a
   slug is taken but never reveals the document or its id; it is an accepted limit. Owners address their
   own unlisted playlists by UUID, as the Feral File app already does.
-- **Item lookup.** The item index is keyed by playlist and position, so one item id can sit in several
-  playlists, and several times in one (the first position answers): a work copied from a public playlist into a private one keeps its id. The lookup is a
+- **Item lookup.** The item index is keyed by playlist and item, so one item id can sit in several
+  playlists: a work copied from a public playlist into a private one keeps its id. The lookup is a
   reverse index across playlists, and it would otherwise answer with whichever copy the database returned
   first, possibly the unlisted one, whose title or note the owner never put in a directory.
 

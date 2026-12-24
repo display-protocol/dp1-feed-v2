@@ -437,8 +437,7 @@ ORDER BY i.position`
 
 // ListPlaylistItems implements store.Store.
 //
-// Ordering: playlist_created_at (denormalized from playlists.created_at), playlist_id, position — a unique key
-// (a playlist may repeat an item id), and the keyset tuple matches ORDER BY.
+// Ordering: playlist_created_at (denormalized from playlists.created_at), position, item_id — keyset tuple matches ORDER BY.
 func (s *Store) ListPlaylistItems(ctx context.Context, p *store.ListPlaylistItemsParams) ([]store.PlaylistItemRecord, string, error) {
 	if p == nil {
 		return nil, "", fmt.Errorf("nil list params")
@@ -457,10 +456,10 @@ func (s *Store) ListPlaylistItems(ctx context.Context, p *store.ListPlaylistItem
 	// channel filter can short-circuit to an empty page.
 	var plCreated time.Time
 	var pos int
-	var plID uuid.UUID
+	var iid uuid.UUID
 	if p.Cursor != "" {
 		var derr error
-		if plCreated, plID, pos, derr = decodePlaylistItemCursor(p.Cursor); derr != nil {
+		if plCreated, pos, iid, derr = decodePlaylistItemCursor(p.Cursor); derr != nil {
 			return nil, "", fmt.Errorf("%w: %w", store.ErrInvalidCursor, derr)
 		}
 	}
@@ -500,17 +499,17 @@ func (s *Store) ListPlaylistItems(ctx context.Context, p *store.ListPlaylistItem
 	if p.Cursor != "" {
 		n := len(args) + 1
 		cursorSQL = fmt.Sprintf(
-			` AND (i.playlist_created_at, i.playlist_id, i.position) %s ($%d::timestamptz, $%d::uuid, $%d::int)`,
+			` AND (i.playlist_created_at, i.position, i.item_id) %s ($%d::timestamptz, $%d::int, $%d::uuid)`,
 			tupleOp, n, n+1, n+2,
 		)
-		args = append(args, plCreated, plID, pos)
+		args = append(args, plCreated, pos, iid)
 	}
 
 	q := fmt.Sprintf(`
 SELECT i.item_id, i.playlist_id, i.position, i.item, i.playlist_created_at
 FROM playlist_item_index i
 WHERE 1=1%s%s
-ORDER BY i.playlist_created_at %s, i.playlist_id %s, i.position %s
+ORDER BY i.playlist_created_at %s, i.position %s, i.item_id %s
 LIMIT $1`, filterSQL, cursorSQL, order, order, order)
 
 	rows, err := s.pool.Query(ctx, q, args...)
@@ -542,7 +541,7 @@ LIMIT $1`, filterSQL, cursorSQL, order, order, order)
 	if len(buf) > limit {
 		last := buf[limit-1]
 		buf = buf[:limit]
-		nextCursor = encodePlaylistItemCursor(last.plCreated, last.rec.PlaylistID, last.rec.Position)
+		nextCursor = encodePlaylistItemCursor(last.plCreated, last.rec.Position, last.rec.ItemID)
 	}
 	out := make([]store.PlaylistItemRecord, len(buf))
 	for i := range buf {
@@ -553,11 +552,10 @@ LIMIT $1`, filterSQL, cursorSQL, order, order, order)
 
 // GetPlaylistItem implements store.Store.
 //
-// One item id can sit in several playlists — a work copied from a public playlist into a private one keeps
-// its id — and at several positions of one. This lookup is a reverse index across playlists,
+// The index is keyed by (playlist_id, item_id), so one item id can sit in several playlists — a work copied
+// from a public playlist into a private one keeps its id. This lookup is a reverse index across playlists,
 // so it answers only from listed ones (see listedPlaylistSQL): otherwise it could serve an unlisted copy,
 // whose title or note the owner never put in a directory. Among listed copies the oldest playlist answers,
-// at its first position,
 // so the same id gives the same item on every call.
 func (s *Store) GetPlaylistItem(ctx context.Context, itemID uuid.UUID) (*store.PlaylistItemRecord, error) {
 	q := `
@@ -565,7 +563,7 @@ SELECT i.item_id, i.playlist_id, i.position, i.item
 FROM playlist_item_index i
 JOIN playlists p ON p.id = i.playlist_id
 WHERE i.item_id = $1 AND ` + listedPlaylistSQL("p.") + `
-ORDER BY i.playlist_created_at, i.playlist_id, i.position
+ORDER BY i.playlist_created_at, i.playlist_id
 LIMIT 1`
 
 	var rec store.PlaylistItemRecord
@@ -1861,44 +1859,40 @@ func decodeMembershipCursor(s string) (membershipCursorPayload, error) {
 type playlistItemCursorPayload struct {
 	T   time.Time `json:"t"`   // playlist row created_at
 	Pos int       `json:"pos"` // item position in playlist
-	PL  uuid.UUID `json:"pl"`  // playlist (tie-break)
+	IID uuid.UUID `json:"iid"` // item id (tie-break)
 }
 
-func encodePlaylistItemCursor(plCreated time.Time, plID uuid.UUID, pos int) string {
-	p := playlistItemCursorPayload{T: plCreated, PL: plID, Pos: pos}
+func encodePlaylistItemCursor(plCreated time.Time, pos int, itemID uuid.UUID) string {
+	p := playlistItemCursorPayload{T: plCreated, Pos: pos, IID: itemID}
 	b, _ := json.Marshal(p)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-func decodePlaylistItemCursor(s string) (plCreated time.Time, plID uuid.UUID, pos int, err error) {
+func decodePlaylistItemCursor(s string) (plCreated time.Time, pos int, itemID uuid.UUID, err error) {
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
-		return time.Time{}, uuid.Nil, 0, err
+		return time.Time{}, 0, uuid.Nil, err
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
-		return time.Time{}, uuid.Nil, 0, err
+		return time.Time{}, 0, uuid.Nil, err
 	}
 	if _, ok := raw["ics"]; ok {
-		return time.Time{}, uuid.Nil, 0, fmt.Errorf("stale playlist-item cursor")
-	}
-	// "iid" tokens were issued when the order ended in item_id, which is no longer a key (migration 000014).
-	if _, ok := raw["iid"]; ok {
-		return time.Time{}, uuid.Nil, 0, fmt.Errorf("stale playlist-item cursor")
+		return time.Time{}, 0, uuid.Nil, fmt.Errorf("stale playlist-item cursor")
 	}
 	if _, ok := raw["pid"]; ok {
-		return time.Time{}, uuid.Nil, 0, fmt.Errorf("stale playlist-item cursor")
+		return time.Time{}, 0, uuid.Nil, fmt.Errorf("stale playlist-item cursor")
 	}
-	if err := requireCursorFields(raw, "t", "pl", "pos"); err != nil {
-		return time.Time{}, uuid.Nil, 0, err
+	if err := requireCursorFields(raw, "t", "pos", "iid"); err != nil {
+		return time.Time{}, 0, uuid.Nil, err
 	}
 	var wire playlistItemCursorPayload
 	if err := json.Unmarshal(b, &wire); err != nil {
-		return time.Time{}, uuid.Nil, 0, err
+		return time.Time{}, 0, uuid.Nil, err
 	}
 	// Position must fit the INT column it is bound against; see decodeMembershipCursor.
-	if wire.T.IsZero() || wire.Pos < 0 || wire.Pos > math.MaxInt32 || wire.PL == uuid.Nil {
-		return time.Time{}, uuid.Nil, 0, fmt.Errorf("invalid playlist-item cursor")
+	if wire.T.IsZero() || wire.Pos < 0 || wire.Pos > math.MaxInt32 || wire.IID == uuid.Nil {
+		return time.Time{}, 0, uuid.Nil, fmt.Errorf("invalid playlist-item cursor")
 	}
-	return wire.T, wire.PL, wire.Pos, nil
+	return wire.T, wire.Pos, wire.IID, nil
 }
