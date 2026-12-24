@@ -279,6 +279,11 @@ That bar does not include the request-body member rule: a fetched playlist is va
 schemas, which are open, so a member `POST /api/v1/playlists` would refuse as `unknown_member` is stored and
 served when it arrives by reference.
 
+The order of checks differs too. A direct write checks required members, member types and identity
+(`id`, `created`, `slug`, item ids, the presence of `signatures`) before the schema; a fetched playlist is checked against the schema first, so a
+value the schema refuses is `schema_invalid` there and carries its own `reason` on a direct write. The
+Channel references row of the DP-1 scope table lists the cases.
+
 **Inputs that fail as server errors today.** A playlist that repeats an item `id` (`409` when it arrives by
 reference, `500` otherwise), and U+0000 in a playlist or channel string (`500`). Both are listed in the DP-1
 scope table of `api/openapi.yaml`.
