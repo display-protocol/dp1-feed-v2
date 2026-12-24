@@ -275,6 +275,27 @@ could host a document reusing another owner's playlist id and overwrite it; veri
 would not help, since an attacker self-signs the spoof with their own key.) Cross-feed propagation is the
 webhook path's job, not ingestion's.
 
+That bar does not include the request-body member rule: a fetched playlist is validated against the DP-1
+schemas, which are open, so a member `POST /api/v1/playlists` would refuse as `unknown_member` is stored and
+served when it arrives by reference.
+
+After the schema check the fetched playlist is decoded into the dp1-go types, which match known member names
+regardless of case for most of them. A case variant such as `Title` is therefore not simply unknown: with another JSON type it
+can fail the decode (`500`), and with the same type it may be read as the known member, `id` and `slug`
+included, leaving the stored row's identity different from the document's. The exceptions, which dp1-go reads by
+exact spelling, are `dpVersion`, `items`, `satellites`; an item's `display`, `provenance`, `override`,
+`inlineManifest`, `renditions`, `contentRating` and `contentReasons`; and the members inside `display` and
+`provenance`. A non-string item `refHash`, which the schema does not check, fails the decode the same way.
+
+The order of checks differs too. A direct write checks required members, member types and identity
+(`id`, `created`, `slug`, item ids, the presence of `signatures`) before the schema; a fetched playlist is checked against the schema first, so a
+value the schema refuses is `schema_invalid` there and carries its own `reason` on a direct write. The
+Channel references row of the DP-1 scope table lists the cases.
+
+**Inputs that fail as server errors today.** A playlist that repeats an item `id` (`409` when it arrives by
+reference, `500` otherwise), and U+0000 in a playlist or channel string (`500`). Both are listed in the DP-1
+scope table of `api/openapi.yaml`, as is a referenced playlist the feed cannot decode.
+
 **Deleted ids are not reusable.** A successful DELETE records a tombstone, and a later `POST` naming that
 id is refused with **`409` `conflict`**. This is what stops a captured, still-valid document from being
 replayed to resurrect a deleted resource — while leaving `POST` itself open, so cross-feed mirroring of
