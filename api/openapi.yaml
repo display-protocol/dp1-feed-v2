@@ -81,7 +81,7 @@ info:
     | --- | --- | --- |
     | Signature algorithms | `ed25519` (`did:key`) and `eip191` (`did:pkh:eip155`). Not `ecdsa-secp256k1` or `ecdsa-p256`. **Every** entry in `signatures` must verify. Applies to documents, mutation intents and Profiles. | `unsupported_signature_algorithm`, `signature_invalid` |
     | Legacy v1.0 `signature` | Kept if present, but it authorizes nothing: `signatures` is required. | `signatures_missing` |
-    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. This is a rule on request bodies: a playlist fetched through a channel reference is **not** checked for unknown members, which are then stored and served. Profiles are not decoded this way. | `unknown_member` |
+    | Playlist and channel members | Only the members listed in `PlaylistInput` / `ChannelInput` and the schemas they reference, at any depth, spelled exactly. This is a rule on request bodies: a playlist fetched through a channel reference is **not** checked for unknown members, which are then stored and served if the feed can decode the document. Decoding matches the members the feed knows regardless of case, so in a fetched playlist a case variant (`Title` beside `title`) is not always simply unknown: with a value of another type it can be a server error, and with a value of the same type it may be read as the known member, `id` and `slug` included, so the playlist can answer under an `id` or `slug` that differs from the one in its document. Some members are read by exact spelling only: `dpVersion`, `items`, `satellites`; an item's `display`, `provenance`, `override`, `inlineManifest`, `renditions`, `contentRating` and `contentReasons`; and the members inside `display` and `provenance`. A non-string item `refHash` is a server error too. Profiles are not decoded this way. | `unknown_member`, `internal_error` |
     | Identity | `id` (UUID), a non-empty `slug`, `created` (RFC 3339, not in the future, no tolerance) and `signatures` are required; every playlist item needs a UUID `id`. | `invalid_id`, `slug_required`, `invalid_timestamp`, `item_id_required`, `missing_member` |
     | Uniqueness | One `id` and one `slug` per resource type on this feed; a deleted `id` can never be used again. | `id_taken`, `slug_taken`, `id_deleted` |
     | Item ids | An item `id` appears at most once in a playlist. A repeat is not refused by name today: it is a server error on a direct write, and `409` ("a referenced playlist with this id already exists") through a channel reference. | `internal_error`, `id_taken` |
@@ -1499,7 +1499,7 @@ components:
         | `already_exists` | 409 `conflict` | Another uniqueness rule. |
         | `id_deleted` | 409 `conflict` | The `id` was deleted on this feed. |
         | `concurrent_modification` | 409 `conflict` | The resource changed since it was authorized. |
-        | `internal_error` | 500 `internal_error` | Server fault. Today also a repeated item id or U+0000 (see DP-1 scope). |
+        | `internal_error` | 500 `internal_error` | Server fault. Today also a repeated item id, U+0000, or a fetched playlist the feed cannot decode (see DP-1 scope). |
       enum:
         - route_not_found
         - extensions_disabled
