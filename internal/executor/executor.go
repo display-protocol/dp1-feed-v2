@@ -191,7 +191,7 @@ const defaultIntentSkew = 5 * time.Minute
 
 // defaultMaxRefs bounds playlist references per channel when WithMaxPlaylistReferences is not set.
 // Mirrors config.DefaultMaxPlaylistReferences; duplicated rather than imported so the executor package
-// stays free of the config package (see docs/architecture.md on dependency direction).
+// stays free of the config package (see AGENTS.md on dependency direction).
 const defaultMaxRefs = 1000
 
 // defaultMaxResolvedBytes bounds retained resolved-playlist bytes per mutation when WithMaxResolvedBytes

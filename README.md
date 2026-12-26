@@ -68,7 +68,7 @@ Built with Go, Gin, and PostgreSQL. No complex auth, no message queues—just st
 
    **Writes require a signed document — there is no API key.** A `POST` must include a non-empty
    `signatures` array with a valid curator signature over the document (the feed then adds its own
-   signature); `PUT` and `DELETE` are owner-bound. See **[docs/api_design.md](docs/api_design.md)** for the
+   signature); `PUT` and `DELETE` are owner-bound. See **[api/openapi.yaml](api/openapi.yaml)** for the
    signature format and the signed delete-intent, and the integration tests under `internal/httpserver`
    for end-to-end signing examples.
 
@@ -142,7 +142,6 @@ openssl rand -hex 32
 ## Documentation
 
 - **[DEVELOPMENT.md](DEVELOPMENT.md)** — Contributing guide, architecture, and testing
-- **[docs/architecture.md](docs/architecture.md)** — System design and component overview  
 - **[api/openapi.yaml](api/openapi.yaml)** — Complete API specification
 
 ## Contributing

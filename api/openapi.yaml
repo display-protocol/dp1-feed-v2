@@ -201,9 +201,8 @@ paths:
 
 
         Unfiltered and curator-filtered, this list is a directory and leaves out every playlist whose
-        signed `visibility` is anything other than absent or exactly `public` (playlists extension §3.7;
-        see docs/api_design.md, Playlist visibility). A channel filter lists the members that
-        channel's signed document names, unlisted ones included.
+        signed `visibility` is anything other than absent or exactly `public` (playlists extension §3.7).
+        A channel filter lists the members that channel's signed document names, unlisted ones included.
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -987,8 +986,7 @@ components:
       required: false
       description: >
         Optional conditional GET. When it matches the ETag of the current representation, the server returns
-        304 Not Modified with an empty body. Only single-resource GETs support this (not list GETs);
-        see docs/api_design.md.
+        304 Not Modified with an empty body. Only single-resource GETs support this (not list GETs).
       schema:
         type: string
 
