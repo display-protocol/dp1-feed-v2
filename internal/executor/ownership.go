@@ -41,7 +41,7 @@ package executor
 // Nobody who did not sign the content gains authority either way. What the role rule buys is spec
 // conformance — players MUST verify a `curator`/`publisher`-role signature, which a kid-only feed did not
 // guarantee — and detection of honest mislabeling by client tooling. It does not defend against a
-// relayer and cannot until DP-1 covers `role` in the signed bytes. Documented in docs/api_design.md and
+// relayer and cannot until DP-1 covers `role` in the signed bytes. Documented in api/openapi.yaml and
 // pinned by TestIntegration_Ownership_RelabeledRoleIsNotDetected.
 //
 // An owner who has signed a stored resource can never be removed: removal is an eviction primitive a

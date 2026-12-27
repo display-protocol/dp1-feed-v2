@@ -190,7 +190,7 @@ type ListPlaylistsParams struct {
 	// CuratorFilter, if non-empty, restricts to documents whose signed body names this curator: a
 	// `curators[].key` equal to it. Matching is exact (case-sensitive, no trimming of the stored value): it
 	// reports what the document says, which is deliberately not the derived owner set (see
-	// docs/api_design.md). Ordered by created_at like an unfiltered list. On ListPlaylists it cannot be
+	// api/openapi.yaml). Ordered by created_at like an unfiltered list. On ListPlaylists it cannot be
 	// combined with ChannelFilter (ErrInvalidListFilter).
 	CuratorFilter string
 	// PublisherFilter, if non-empty, restricts channels to those whose `publisher.key` equals it, matched

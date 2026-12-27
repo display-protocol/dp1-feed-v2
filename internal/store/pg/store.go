@@ -1076,7 +1076,7 @@ func (r *listingRead) close() {
 }
 
 // resolveDocumentID maps a route key onto a row id for one of the three document tables: a value that
-// parses as a UUID is the id (no slug fallback, see docs/api_design.md), anything else is a slug looked
+// parses as a UUID is the id (no slug fallback, see api/openapi.yaml), anything else is a slug looked
 // up on table. ErrNotFound when a slug matches nothing.
 //
 // table is a fixed internal constant, never client input (see classifyConditionalWrite).

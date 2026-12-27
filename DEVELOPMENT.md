@@ -6,15 +6,10 @@ Welcome! This guide helps you understand and contribute to DP-1 Feed.
 
 ### Your First Contribution
 
-1. **Clone and set up dependencies**
+1. **Clone the repository**
 
    ```bash
-   git clone https://github.com/your-org/dp1-feed-v2.git
-   cd dp1-feed-v2
-
-   # Clone dp1-go next to this repo (required for local development)
-   cd ..
-   git clone https://github.com/display-protocol/dp1-go.git
+   git clone https://github.com/display-protocol/dp1-feed-v2.git
    cd dp1-feed-v2
    ```
 
@@ -57,8 +52,7 @@ dp1-feed-v2/
 │   ├── logger/          # Structured logging
 │   └── models/          # Domain models
 ├── db/migrations/       # Database schema migrations
-├── api/openapi.yaml     # API specification
-└── docs/                # Architecture and design docs
+└── api/openapi.yaml     # API specification
 ```
 
 ### Key Components
@@ -99,7 +93,7 @@ This creates two files:
 
 ### Automatic Timestamps
 
-The `playlists` and `channels` tables (and the storage-only `playlist_groups` table, see `docs/architecture.md`) have an `updated_at` column maintained automatically by PostgreSQL triggers. You don't need to set it in your UPDATE statements—just modify `body` or other fields, and the trigger handles the timestamp.
+The `playlists` and `channels` tables (and the storage-only `playlist_groups` table) have an `updated_at` column maintained automatically by PostgreSQL triggers. You don't need to set it in your UPDATE statements—just modify `body` or other fields, and the trigger handles the timestamp.
 
 ## Testing
 
@@ -349,9 +343,6 @@ export DP1_FEED_LOG_DEBUG=true
 
 ### Common Issues
 
-**"cannot find package dp1-go"**  
-Make sure `dp1-go` is cloned next to this repo. The `go.mod` uses a `replace` directive to reference it locally.
-
 **"connection refused" to PostgreSQL**  
 For Docker: `make up-infra` or `make up`. For local `go run`: ensure Postgres is running and `database.url` in `config/config.yaml` points at `localhost`.
 
@@ -360,12 +351,11 @@ Mutating requests are authorized by signatures, not an API key. A `401 unauthori
 body carried no `signatures` array; a `403 forbidden` means no signer is an owner acting in the owner role
 (`curator` for playlists, `publisher` for channels — an owner key signing as `licensor` or
 `agent` does not count), or a PUT tried to remove a stored owner or add one without that key's owner-role
-signature. See [docs/api_design.md](docs/api_design.md#authentication-and-authorization).
+signature. See [api/openapi.yaml](api/openapi.yaml).
 
 ## Need Help?
 
-- **Documentation**: Check `docs/` for architecture and design decisions
-- **API Reference**: See `api/openapi.yaml`
+- **API Reference**: See [api/openapi.yaml](api/openapi.yaml)
 - **Questions**: Open a GitHub Discussion or Issue
 - **Bugs**: Open an Issue with reproduction steps
 
