@@ -25,7 +25,11 @@ info:
     one** signature in the **owner role** — `curator` for playlists, `publisher` for channels —
     and that key is its sole owner (two or more without a declaration is `400`: signing is
     permissionless, so the feed cannot tell a co-author from a relayer who appended a signature, and it
-    does not guess). An authorizing signature must be from an owner key **and** carry the owner
+    does not guess). An entry declares an owner only through a non-blank `key` (the schema requires just
+    `name`): `curators` whose entries all lack one, or a `publisher` without one, counts as **absent**
+    wherever this document speaks of declaring owners. A signature's `kid` matches an owner key only as
+    the same string (surrounding whitespace ignored), so a `did:pkh` address written in another letter
+    case does not match. An authorizing signature must be from an owner key **and** carry the owner
     role: a key listed in `curators` that signs only as `licensor`, `institution` or `agent` is not acting
     as the author. POST (create) is open to any document so signed. PUT (replace) and DELETE are
     owner-bound: the request must be signed, in the owner role, by a key in the *stored* document's owner
@@ -1060,8 +1064,9 @@ components:
         curators:
           type: array
           description: >-
-            Declared owners. When present, the owner set is exactly these keys and a write is authorized by
-            a `curator`-role signature from one of them. When absent, the document must carry exactly one
+            Declared owners. When any entry carries a `key`, the owner set is exactly those keys and a write
+            is authorized by a `curator`-role signature from one of them. Otherwise (absent, or no entry
+            with a `key`), the document must carry exactly one
             `curator`-role signature and that key is the sole owner; declare `curators` to have more than
             one. On PUT a key may be added here only if it also signs the document as `curator`, and a
             stored document that declares `curators` may not omit it.
@@ -1386,8 +1391,8 @@ components:
           allOf:
             - $ref: '#/components/schemas/Entity'
           description: >-
-            The channel owner when declared: a `publisher`-role signature whose kid matches its key
-            authorizes the write. When absent, the document must carry exactly one `publisher`-role
+            The channel owner when it carries a `key`: a `publisher`-role signature whose kid matches it
+            authorizes the write. Otherwise (absent, or no `key`), the document must carry exactly one `publisher`-role
             signature and that key is the owner. A stored channel that declares a publisher may not omit or
             change it on PUT.
         summary:
@@ -1878,9 +1883,9 @@ components:
       description: >-
         A curator, publisher, or credited identity (DP-1 identity extension). The member set is the one
         dp1-go publishes; an entity used purely as a credit — a `Link.authors[]` entry or a note's
-        `author` — need not carry a `key`, which is why only `name` is required here. An entity declared as an owner (`curators[]`,
-        `publisher`) must carry `key`: that is the value a signature's `kid` is matched against to
-        authorize a write.
+        `author` — need not carry a `key`, which is why only `name` is required here. In `curators[]` and
+        `publisher`, `key` is what declares an owner: a signature's `kid` is matched against it to
+        authorize a write, and an entry without one declares no owner.
 
         Value-level constraints on this schema and on the `Thumbnail`, `Biography` and `Link` shapes
         it composes — `key`'s DID pattern, `role`'s enumeration, non-empty `location`, `addresses[]`,
@@ -1903,8 +1908,8 @@ components:
         key:
           type: string
           description: >-
-            did:key identifier. Required for an entity declared as an owner; omitted on a credit-only
-            entity, for which no producer holds a DID.
+            DID of the entity (`did:key`, or `did:pkh:eip155` for a wallet). Needed to declare an owner;
+            omitted on a credit-only entity, for which no producer holds a DID.
           example: "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"
         id:
           type: string
